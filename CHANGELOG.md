@@ -20,7 +20,7 @@ Security fixes from a review of the tool. Three of them change what you may have
 - A site address whose host is only dots (`http://../`) is refused instead of naming a folder above the data folder.
 - The plan page (`plan.html`) carries a content security policy, and a plan exported as CSV keeps a value that starts like a formula as text (a leading `'`, taken off again on import).
 - The HTTP server's secret can come from the `AITD_MCP_TOKEN` environment variable, which keeps it out of the process list, and an audit's id is 16 characters instead of 8.
-- `hono` and `@hono/node-server`, which the MCP SDK's HTTP transport uses, are updated past their open advisories, so `npm audit --omit=dev` passes again.
+- Security updates for the packages ai-tag-debugger installs: `cross-spawn` 7.1.2 (command injection on Windows), `hono` 4.13.27 and `@hono/node-server` 2.1.13 (path and middleware bypasses in the HTTP MCP server's web framework) and `ws` 8.23.2. The development-only `minimatch` moves to 11.0.13, and the override now asks for at least 11.0.8. `npm audit` finds nothing.
 - One page can no longer fill a capture or a model's context. A dataLayer push over 16 KB keeps its event name and its size, a hit parameter is cut at 4,096 characters, a hit keeps 300 parameters, addresses are cut at 16 KB, and 200 page errors of 500 characters each are kept per journey. A step result over MCP lists 200 hits and 100 pushes at most. The explain call sends the hits whole while they fit about 100,000 tokens, then their names, then their counts, and 20 page errors per journey.
 
 ## 0.22.8 (2026-11-04)
