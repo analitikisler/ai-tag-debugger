@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Security updates for the packages ai-tag-debugger installs: `cross-spawn` 7.1.2 (command injection on Windows), `hono` 4.13.27 and `@hono/node-server` 2.1.13 (path and middleware bypasses in the HTTP MCP server's web framework) and `ws` 8.23.2. The development-only `minimatch` moves to 11.0.13, and the override now asks for at least 11.0.8. `npm audit` finds nothing.
+
 ## 0.22.8 (2026-11-04)
 
 - Reproducible installs from npm: the package ships an `npm-shrinkwrap.json`, so `npx`, `npm install -g` and the Claude plugin install the exact dependency versions this release was tested with, each checked against its checksum, instead of resolving the version ranges afresh. A newer release of a dependency, or anything it ships, no longer reaches users until a release of ai-tag-debugger takes it. The shrinkwrap holds only the runtime packages (development tools such as ESLint are left out), and is written when the package is packed, from `package-lock.json`.
