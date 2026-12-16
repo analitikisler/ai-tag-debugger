@@ -186,8 +186,12 @@ function grouped(sources) {
   return [...counts].map(([s, n]) => ({ source: s, times: n }));
 }
 
-function expectedIn(planEvent, journeyId) {
-  return !planEvent.journeys || planEvent.journeys.includes(journeyId);
+/**
+ * Whether a run is expected to send a planned event. A plan can limit an event to named journeys; a hand recording
+ * (the Chrome extension) is none of them, so there the limit does not apply and every planned event counts.
+ */
+export function expectedIn(planEvent, run) {
+  return run.source === "extension" || !planEvent.journeys || planEvent.journeys.includes(run.journeyId);
 }
 
 export function isConsentCommand(entry, kind) {
@@ -225,7 +229,7 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
   plan = { ...plan, events: plan.events.map((e) => ({ ...e, platform: String(e.platform ?? "").toLowerCase() })) };
   const hasPlan = plan.events.length > 0;
   if (run.providers) {
-    const skipped = plan.events.filter((e) => !run.providers.includes(e.platform) && expectedIn(e, run.journeyId));
+    const skipped = plan.events.filter((e) => !run.providers.includes(e.platform) && expectedIn(e, run));
     plan = { ...plan, events: plan.events.filter((e) => run.providers.includes(e.platform)) };
     if (skipped.length) findings.push({ ...base, severity: "info", check: "planned_out_of_scope", detail: d.plannedOutOfScope(skipped.map((e) => key(e.platform, e.name))) });
   }
@@ -252,7 +256,7 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
 
   // Expected events that never fired.
   for (const ev of plan.events) {
-    if (!expectedIn(ev, run.journeyId)) continue;
+    if (!expectedIn(ev, run)) continue;
     if (eventFired(ev, run.hits)) continue;
     if (isGa4Automatic(ev.platform, ev.name)) {
       findings.push({ ...base, severity: "info", check: "ga4_automatic_event", platform: ev.platform, event: ev.name, detail: d.missingAutomatic(ev.name) });
@@ -770,7 +774,7 @@ export function planCheck(plan, runs, findings) {
   const events = (plan?.events ?? []).map((e) => ({ ...e, platform: String(e.platform ?? "").toLowerCase() }));
   const entries = [];
   for (const ev of events) {
-    const walked = runs.filter((r) => expectedIn(ev, r.journeyId) && (!r.providers || r.providers.includes(ev.platform)));
+    const walked = runs.filter((r) => expectedIn(ev, r) && (!r.providers || r.providers.includes(ev.platform)));
     const entry = { platform: ev.platform, event: ev.name, bucket: "not_checked", journeys: [...new Set(walked.map((r) => r.journeyId))] };
     if (walked.length) {
       const own = findings.filter((f) => f.event && walked.some((r) => r.journeyId === f.journey && r.viewport === f.viewport) && hitMatchesEvent(ev, { platform: f.platform, name: f.event }));

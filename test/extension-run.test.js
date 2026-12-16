@@ -168,6 +168,25 @@ test("a planned event a hand recording never reached is unverified, not broken",
   assert.match(missing.detail, /not reached in this recording/);
 });
 
+test("a plan whose events are limited to the CLI's journeys is checked in full on a hand recording", () => {
+  // A recording is no named journey, so "journeys" must not leave an event out: one that was sent counts, with its
+  // required parameters checked, and one that was not is "not reached", as with a plan that names no journeys.
+  const plan = { events: [
+    { platform: "ga4", name: "page_view", journeys: ["browse", "checkout"] },
+    { platform: "ga4", name: "view_item", journeys: ["checkout"], required_params: ["currency", "transaction_id"] },
+    { platform: "ga4", name: "purchase", journeys: ["checkout"] },
+  ] };
+  const result = analyze.analyze(run, { plan });
+  const bucket = (name) => result.planCheck.events.find((e) => e.event === name).bucket;
+  assert.equal(bucket("page_view"), "implemented");
+  assert.equal(bucket("view_item"), "missing_params");
+  assert.equal(bucket("purchase"), "missing");
+  assert.equal(result.planCheck.counts.not_checked, 0);
+  const notReached = result.findings.find((f) => f.check === "missing_event" && f.event === "purchase");
+  assert.equal(notReached.severity, "info");
+  assert.equal(result.metrics.coverage.planned, 3, "the score's coverage counts every planned event");
+});
+
 test("a tracking request that failed on a live recording is a broken finding", () => {
   const failed = analyze.analyze(run).findings.filter((f) => f.check === "hit_failed");
   assert.equal(failed.length, 1);

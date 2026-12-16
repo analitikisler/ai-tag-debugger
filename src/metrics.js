@@ -4,7 +4,7 @@
 // { plan, runs, findings, consentScenarios } (no I/O, no AI, no HTML) and returns plain data; the
 // report decides how to show it. The rules are documented in docs/design/metrics.md.
 
-import { canonicalEvent, groupFindings, hasParam, hitMatchesEvent, isConsentCommand, PLAN_BUCKETS, planCheck, summarize, tagConsentStates } from "./checks.js";
+import { canonicalEvent, expectedIn, groupFindings, hasParam, hitMatchesEvent, isConsentCommand, PLAN_BUCKETS, planCheck, summarize, tagConsentStates } from "./checks.js";
 import { AD_PLATFORMS, CONSENT_STATES, consentTable } from "./consent-table.js";
 import { presetFor } from "./journeys.js";
 import { OWNERS, ownerOf } from "./verify.js";
@@ -46,7 +46,6 @@ const EMPTY_LIST = /^\s*(\[\s*\])?\s*$/;
 
 const isConversion = (name) => CONVERSION_EVENTS.has(canonicalEvent(name));
 const isProblem = (f) => PROBLEM_SEVERITIES.includes(f.severity);
-const expectedIn = (ev, journeyId) => !ev.journeys || ev.journeys.includes(journeyId);
 const checked = (ev, run) => !run.providers || run.providers.includes(ev.platform);
 const lowerPlatform = (ev) => ({ ...ev, platform: String(ev.platform ?? "").toLowerCase() });
 const round = (n, digits = 0) => (n == null ? null : Math.round(n * 10 ** digits) / 10 ** digits);
@@ -151,7 +150,7 @@ export function planCoverage({ plan = null, runs = [], findings = [] } = {}) {
 
 /** The events one run was expected to send, in plan order, or the ready-made journey's events when the plan names none for it. */
 function expectedEvents(plan, run) {
-  const fromPlan = (plan?.events ?? []).map(lowerPlatform).filter((e) => expectedIn(e, run.journeyId) && checked(e, run));
+  const fromPlan = (plan?.events ?? []).map(lowerPlatform).filter((e) => expectedIn(e, run) && checked(e, run));
   if (fromPlan.length) return { source: "plan", events: fromPlan };
   const preset = presetFor(run.journeyId);
   const fromPreset = (preset?.events ?? []).filter((e) => checked(e, run));
