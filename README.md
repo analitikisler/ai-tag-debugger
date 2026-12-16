@@ -812,6 +812,8 @@ Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked*
 
 Differences from the CLI: you drive, so there are no AI journeys and no consent scenarios; the recording checks the consent state you were in. Hits reach the site's real analytics and ad accounts, as with any visit, and the report says so. In the panel, values are shown as they were sent, client and session IDs included, because that is what you are debugging; exports are redacted like the CLI's files.
 
+What the extension reads, keeps and sends, and why it needs each permission, is in [its privacy policy](docs/chrome-extension-privacy.md).
+
 ## Safety
 
 - The agent is told to use obvious test data and **never to enter real payment details**. If a journey needs a real payment or account, it stops and reports that instead.
