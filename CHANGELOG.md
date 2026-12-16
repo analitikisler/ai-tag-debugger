@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.23.0 (2026-12-16)
 
+- Runs can report different findings than 0.22.9 on the same site: the new `client_id_persisted` and `hit_failed` findings appear, and duplicates, `container_duplicate`, `before_consent` and the unhashed personal data check are counted differently (see below). A baseline written with 0.22.9 can then list new or stale entries; `--update-baseline` rewrites it.
 - Fixed in the extension: Tag Manager's preview cookies (`gtm_auth`, `gtm_debug`, `gtm_preview`) were listed among the cookies the site set before consent. In a batched request, each event's server-side GTM card now lists only the GA4 send that carried that event.
 - The extension picks up a server-side GTM preview link by itself: when Preview is pressed in a server container, Tag Manager opens a tab on the server's /gtm/debug address, and setup offers to connect it with one click. A container already connected takes each new preview link automatically. Setup has a Server container section, the connection sheet explains both ways to connect (picked up, or pasted), the Where hits go card points an unconnected server-side GTM to its preview, and the first-run tour mentions it.
 - The Chrome extension reads Google's server-side GTM preview. Paste the link Tag Manager opens on Preview in the server container (⋯ → Server container…), and each hit sent to the container shows which client claimed it, each tag's status, the tags that did not fire, what the container sent onward with its status, and the cookies it set. Only the recording browser's requests are in preview, and it leaves preview mode when the recording stops.
