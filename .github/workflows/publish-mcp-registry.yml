@@ -20,8 +20,17 @@ jobs:
           name=$(node -p "require('./server.json').packages[0].identifier")
           version=$(node -p "require('./server.json').packages[0].version")
           npm view "$name@$version" version
+      # A fixed release, checked against its checksum before it runs: this job can sign in to the registry as
+      # this repository, so it must not run whatever the newest release happens to be. To update, take the
+      # version and the mcp-publisher_linux_amd64.tar.gz line of registry_<version>_checksums.txt from
+      # https://github.com/modelcontextprotocol/registry/releases.
       - name: Install mcp-publisher
+        env:
+          MCP_PUBLISHER_VERSION: 1.8.34
+          MCP_PUBLISHER_SHA256: 30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum --check --strict
+          tar xzf mcp-publisher.tar.gz mcp-publisher
       - run: ./mcp-publisher login github-oidc
       - run: ./mcp-publisher publish
