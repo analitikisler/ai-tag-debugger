@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.9 (2026-12-16)
 
 Security fixes from a review of the tool. Three of them change what you may have to set: `AITD_LOGIN_SITE` for a test account, `--allow-plan` for `make_plan` on an HTTP server, and `--allow-private-network` when a public site's pages must reach an address on your own network.
 
