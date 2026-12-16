@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed in the Chrome extension: a measurement plan whose events are limited to named journeys (`journeys`, as plans drafted for the CLI are) was mostly left unchecked on a recording. An event the recording sent counted as not checked, so the sample plan showed "1 of 11 seen" after a full checkout. A hand recording is no named journey, so the limit no longer applies there: every planned event the recording sent counts and is checked for its required parameters, and one it did not send reads as not reached.
+- Fixed: a run that passed with planned events it never reached, as a hand recording in the Chrome extension can, said "all 7 planned events fired correctly" in the verdict. It now counts the ones that fired: "5 of 7 planned events fired correctly".
 - The Chrome extension has a privacy policy (`docs/chrome-extension-privacy.md`, in English and Turkish): what it reads, keeps and sends, and why it needs each permission. README links it.
 
 ## 0.23.0 (2026-12-16)

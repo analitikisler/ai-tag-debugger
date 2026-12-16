@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { checkRun } from "../src/checks.js";
 import { LANGUAGES } from "../src/i18n.js";
 import { computeMetrics } from "../src/metrics.js";
 import { renderMarkdown, verdictHeadline } from "../src/report.js";
@@ -147,6 +148,13 @@ test("the verdict headline follows the verdict key, with a fallback per key and 
   assert.deepEqual(headline([], []), { status: "attention", statusText: "Needs attention", headline: "nothing was tested", score: null });
   assert.equal(headline([], [run()], { events: [{ platform: "ga4", name: "purchase" }] }).headline, "all 1 planned events fired correctly on 1 journey");
   assert.equal(headline([], [run()]).headline, "all checks passed on 1 journey");
+  // A hand recording passes with planned events it never reached; the sentence counts the ones that fired, not the plan.
+  const recording = run({ journeyId: "recording", source: "extension", live: true, dataLayerLog: [], hits: [{ platform: "ga4", name: "view_item", params: {}, step: 1, t: 20 }] });
+  const twoEvents = { events: [{ platform: "ga4", name: "view_item" }, { platform: "ga4", name: "add_to_cart" }] };
+  const notReached = checkRun(twoEvents, recording);
+  assert.deepEqual(notReached.filter((f) => f.check === "missing_event").map((f) => [f.severity, f.event]), [["info", "add_to_cart"]]);
+  assert.equal(headline(notReached, [recording], twoEvents).headline, "1 of 2 planned events fired correctly on 1 journey");
+  assert.equal(verdictHeadline({ findings: notReached, runs: [recording], metrics: computeMetrics({ plan: twoEvents, runs: [recording], findings: notReached }), lang: "tr" }).headline, "plandaki 2 olaydan 1 tanesi 1 yolculukta doğru çalıştı");
   assert.equal(verdictHeadline({ findings: [broken], runs: [run()], metrics: computeMetrics({ runs: [run()], findings: [broken] }), lang: "tr" }).headline, "purchase izlemesi bozuk");
   // The consequence and fix tables accept a string or a function of the finding.
   const en = LANGUAGES.en;

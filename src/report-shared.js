@@ -76,10 +76,10 @@ function mdHeadline(m, runs, rows, metrics) {
   const what = lead ? (lead.event ? m.ui.md.tracking(String(lead.event)) : subject ? subject(platformLabel(lead.platform)) : m.ui.md.setup(String(lead.check).replace(/_/g, " "))) : "";
   const scope = mdScope(m, runs, lead);
   const incomplete = runs.find((r) => !r.completed);
-  const ctx = { key: v.headline, what, scope, journey: incomplete ? String(incomplete.journeyId) : "", events: metrics.coverage?.checkable ?? 0, journeys: runs.length, counts: v.counts, lead };
+  const ctx = { key: v.headline, what, scope, journey: incomplete ? String(incomplete.journeyId) : "", events: metrics.coverage?.checkable ?? 0, fired: metrics.coverage?.counts.implemented ?? 0, journeys: runs.length, counts: v.counts, lead };
   const fallback = m.ui.md.headline[v.headline] ?? m.ui.md.headline.attention_nothing_tested;
   if (v.headline === "fail_incomplete") return fallback(ctx.journey);
-  if (v.headline === "pass") return fallback(ctx.events, ctx.journeys);
+  if (v.headline === "pass") return fallback(ctx.events, ctx.journeys, ctx.fired);
   if (v.headline === "attention_no_hits" || v.headline === "attention_nothing_tested") return fallback();
   return fallback(what, scope);
 }

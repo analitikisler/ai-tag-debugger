@@ -305,7 +305,12 @@ const en = {
         attention_warning: (what, scope) => `${what} needs attention${scope}`,
         attention_no_hits: () => "no tracking hits were captured",
         attention_nothing_tested: () => "nothing was tested",
-        pass: (events, journeys) => (events ? `all ${events} planned events fired correctly on ${journeys} ${journeys === 1 ? "journey" : "journeys"}` : `all checks passed on ${journeys} ${journeys === 1 ? "journey" : "journeys"}`),
+        // `fired` is below `events` when a run passes with planned events it never reached (a hand recording that stopped early).
+        pass: (events, journeys, fired = events) => {
+          const on = `on ${journeys} ${journeys === 1 ? "journey" : "journeys"}`;
+          if (!events) return `all checks passed ${on}`;
+          return fired < events ? `${fired} of ${events} planned events fired correctly ${on}` : `all ${events} planned events fired correctly ${on}`;
+        },
       },
       tracking: (event) => `${event} tracking`,
       setup: (check) => `the ${check} check`,
@@ -1488,7 +1493,10 @@ const tr = {
         attention_warning: (what, scope) => `${what} dikkat gerektiriyor${scope}`,
         attention_no_hits: () => "hiç izleme isteği yakalanmadı",
         attention_nothing_tested: () => "hiçbir şey test edilmedi",
-        pass: (events, journeys) => (events ? `plandaki ${events} olayın tümü ${journeys} yolculukta doğru çalıştı` : `${journeys} yolculukta tüm kontroller geçti`),
+        pass: (events, journeys, fired = events) => {
+          if (!events) return `${journeys} yolculukta tüm kontroller geçti`;
+          return fired < events ? `plandaki ${events} olaydan ${fired} tanesi ${journeys} yolculukta doğru çalıştı` : `plandaki ${events} olayın tümü ${journeys} yolculukta doğru çalıştı`;
+        },
       },
       tracking: (event) => `${event} izlemesi`,
       setup: (check) => `${check} kontrolü`,
