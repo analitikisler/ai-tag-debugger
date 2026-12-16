@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Chrome extension has a privacy policy (`docs/chrome-extension-privacy.md`, in English and Turkish): what it reads, keeps and sends, and why it needs each permission. README links it.
+
 ## 0.23.0 (2026-12-16)
 
 - Runs can report different findings than 0.22.9 on the same site: the new `client_id_persisted` and `hit_failed` findings appear, and duplicates, `container_duplicate`, `before_consent` and the unhashed personal data check are counted differently (see below). A baseline written with 0.22.9 can then list new or stale entries; `--update-baseline` rewrites it.

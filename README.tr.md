@@ -812,6 +812,8 @@ Sonra `chrome://extensions` adresini açın, Geliştirici modunu açın, **Paket
 
 CLI'dan farkları: tarayıcıyı siz kullandığınız için yapay zekâ yolculukları ve onay senaryoları yoktur; kayıt, içinde bulunduğunuz onay durumunu kontrol eder. İstekler, her ziyarette olduğu gibi sitenin gerçek analitik ve reklam hesaplarına ulaşır ve rapor bunu söyler. Panelde değerler, istemci ve oturum kimlikleri dahil, gönderildiği gibi gösterilir, çünkü hata ayıkladığınız şey budur; dışa aktarılan dosyalar CLI'ın dosyaları gibi maskelenir.
 
+Eklentinin neyi okuduğu, sakladığı ve gönderdiği ile her izne neden ihtiyaç duyduğu [gizlilik politikasında](docs/chrome-extension-privacy.tr.md) yazar.
+
 ## Güvenlik
 
 - Ajana kolay test verisi kullanması ve **asla gerçek ödeme bilgisi girmemesi** söylenir. Bir yolculuk gerçek bir ödeme ya da hesap gerektiriyorsa durur ve bunu bildirir.
