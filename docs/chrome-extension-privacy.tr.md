@@ -10,7 +10,7 @@ ai tag debugger Chrome eklentisi, bir site gezilirken o sitenin analitik ve rekl
 
 Yalnızca kayıt sürerken ve yalnızca kaydedilen sekmede:
 
-- Sayfanın analitik ve reklam platformlarına (GA4, Google Ads, Meta, TikTok ve diğerleri) gönderdiği **izleme istekleri**: adresleri, içerikleri ve başarılı olup olmadıkları.
+- Sayfanın analitik ve reklam platformlarına (GA4, Google Ads, Meta, TikTok ve diğerleri) gönderdiği **izleme istekleri**: adresleri, içerikleri, başarılı olup olmadıkları ve olmadıysa nedeni (bir reklam engelleyici ya da sitenin kendi güvenlik politikası).
 - **Sayfanın dataLayer'ı** (sitenin etiketlerine ilettiği mesajlar) ve **Google etiketinin onay durumu**.
 - **Sayfanın adresi ve başlığı**, üzerinde çalışan etiket container'ları.
 - **Sitenin çerezlerinin adları.** Bir çerezin değeri asla saklanmaz; yalnızca değişip değişmediği anlaşılsın diye değerinin kısa, tek yönlü bir özeti (hash) tutulur.

@@ -70,7 +70,7 @@ export function pageHookSource(initScript) {
   const send = (kind, entry) => {
     try { window.dispatchEvent(new CustomEvent("__aitd_recorder", { detail: JSON.stringify({ kind, entry }) })); } catch {}
   };
-  for (const [name, kind] of [["__atdRecord", "push"], ["__atdLoad", "load"], ["__atdMessage", "message"]]) {
+  for (const [name, kind] of [["__atdRecord", "push"], ["__atdLoad", "load"], ["__atdMessage", "message"], ["__atdCsp", "csp"]]) {
     try { Object.defineProperty(window, name, { value: (entry) => send(kind, entry), configurable: false, writable: false }); } catch {}
   }
 })();`;

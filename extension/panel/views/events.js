@@ -3,6 +3,7 @@
 import { state, m, render, actions } from "../state.js";
 import { el, icon, button, since, secs, renderSoon } from "../ui.js";
 import { BADGE, matchRow, routesOf } from "../model.js";
+import { stoppedInBrowser } from "../../core/checks.js";
 import { aitsLogo, badge, stepBlock, summaryOf, consentWords, GOOGLE } from "./common.js";
 import { hitDetail } from "./detail.js";
 import { routesCard } from "./routes.js";
@@ -156,7 +157,7 @@ function checkIcon(row) {
 function rowLabel(row, summary, step) {
   const d = m().detail;
   const plan = row.check ? (row.check.state === "ok" ? m().events.aria.ok : row.check.state === "broken" ? m().events.aria.broken : m().events.aria.warning) : "";
-  return [`${BADGE[row.platform] ?? row.vendor ?? ""} ${row.name}`.trim(), summary, m().events.aria.time(secs(row.t, step.t)), plan, failed(row.status) ? String(row.status) : "", row.kind === "hit" && row.batch ? `${d.batch} ${d.batchOf(row.batch.index, row.batch.size)}` : ""].filter(Boolean).join(", ");
+  return [`${BADGE[row.platform] ?? row.vendor ?? ""} ${row.name}`.trim(), summary, m().events.aria.time(secs(row.t, step.t)), plan, failed(row.status) ? (stoppedInBrowser(row.error) ? m().events.blocked : String(row.status)) : "", row.kind === "hit" && row.batch ? `${d.batch} ${d.batchOf(row.batch.index, row.batch.size)}` : ""].filter(Boolean).join(", ");
 }
 
 // Set by eventsList for the rows it draws.
@@ -186,7 +187,7 @@ function eventRow(row, step, match, batchPos) {
     (row.flags ?? []).map((f) => el("span", { class: "flag", title: t.flags[f], text: f === "_nsi" ? "NSI" : f.slice(1).toUpperCase() })),
     // A request that failed never reached the platform: its error is the row's state, and the plan check (which
     // only says what was sent) stays inside the detail.
-    routeBadge(row), failed(row.status) ? el("span", { class: "err", title: t.failedTip }, "✕ ", row.status === "failed" ? t.failed : String(row.status)) : checkIcon(row),
+    routeBadge(row), failed(row.status) ? el("span", { class: "err", title: stoppedInBrowser(row.error) ? t.blockedTip : [t.failedTip, row.error].filter(Boolean).join(" ") }, "✕ ", stoppedInBrowser(row.error) ? t.blocked : row.status === "failed" ? t.failed : String(row.status)) : checkIcon(row),
     el("span", { class: "t", text: since(row.t, step.t) }),
     el("span", { class: "chv" }, icon("chev-d", "s"))));
   return open ? [node, hitDetail(row, step)] : [node];

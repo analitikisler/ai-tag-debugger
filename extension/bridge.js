@@ -8,7 +8,7 @@
       const detail = typeof e.detail === "string" ? e.detail : "";
       if (!detail || detail.length > MAX) return;
       const { kind, entry } = JSON.parse(detail);
-      if (!["push", "load", "message"].includes(kind)) return;
+      if (!["push", "load", "message", "csp"].includes(kind)) return;
       chrome.runtime.sendMessage({ type: "page", kind, entry, frameUrl: location.href }).catch(() => {});
     } catch {
       // A malformed event from the page: ignored.

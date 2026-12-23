@@ -43,6 +43,11 @@ Manual tag QA catches this, but it's tedious, so it rarely happens after every r
 | Invalid purchase value | `purchase` sent with `value` `0`, a negative number or text such as `"free"` |
 | Invalid purchase currency | `purchase` sent with currency `usd` or `TL` instead of a 3-letter ISO code such as `USD` or `TRY` |
 | Empty purchase items | `purchase` sent with an empty `items` list |
+| Missing purchase currency or order ID | `purchase` sent with `value` and no `currency`, or without `transaction_id`, even with no plan |
+| Purchase total | `purchase` sent with `value` 120 when its items add up to 90 and shipping, tax or a discount doesn't explain it |
+| Repeated purchase | The same order ID sent again when the thank-you page is reloaded |
+| GA4 rules and limits | An event name with a space or over 40 characters, or a parameter value over 100, which GA4 cuts without an error. The parameter limit is a standard property's; a 360 property keeps more |
+| Blocked by the site's security policy | The site's Content-Security-Policy doesn't allow `connect.facebook.net`, so the Meta pixel never loads for anyone |
 | Purchase mismatch | GA4 sends `value` 120 and Meta sends 115 for the same order ID |
 | Duplicates | `add_to_cart` sent twice by one click |
 | Consent | Meta `PageView` fired before the visitor accepted cookies, Consent Mode default missing or set too late, Consent Mode v2 signals (`ad_user_data`, `ad_personalization`) missing, tracking cookies set before consent, tags or cookies still active after the `decline_cookies` journey rejects the banner, a reject button that does nothing, a Consent Mode default the page pushed that the Google tag never applied (for example pushed as a plain array instead of through `gtag()`). Defaults and updates a consent platform sets inside GTM, which never show in the dataLayer, are read from the Google tag's own state |
@@ -298,7 +303,7 @@ When a run uses `--against`, the report has a **Plan vs. site** section: at the 
 | Implemented | Planned, fired, all required parameters present, no value problems |
 | Missing | Planned for a journey the run walked, but never fired |
 | Missing params | Fired, but a required parameter is absent |
-| Wrong values | Fired with a value problem, from the same checks as purchase value, currency and items |
+| Wrong values | Fired with a value problem, from the same checks as purchase value, currency, order ID and items |
 | Unplanned | Fired, but isn't in the plan (GA4's automatic and enhanced measurement events never are) |
 | Not checked | Planned, but its journey or platform wasn't part of this run |
 
@@ -795,7 +800,7 @@ Then open `chrome://extensions`, turn on Developer mode, choose **Load unpacked*
 
 1. Open your site. A short tour shows on first use. In setup, pick the platforms you are testing (the ones found on the page are marked "on page"; the others are still recorded, behind the "Not selected" filter), optionally a measurement plan (`measurement-plan.json`), then press **Start recording**. The page reloads, so the first page's tags are recorded too; the platforms and the plan are kept per site.
 2. Options: reload the page when recording starts (on by default), and clear the site's cookies first to test as a first-time visitor.
-3. Browse. Each page load and single-page-app route is a step; type a name and press **Mark step** to name the next moment, such as "Add to cart". Hits show as they land, page by page, with their parameters, decoded GA4 items and consent; a request that failed or got a 503 is marked, others are not. The panel stays with the recorded site while you look at other tabs. dataLayer pushes are recorded from the first one, with or without a GTM container.
+3. Browse. Each page load and single-page-app route is a step; type a name and press **Mark step** to name the next moment, such as "Add to cart". Hits show as they land, page by page, with their parameters, decoded GA4 items and consent; a request that failed or got a 503 is marked, others are not. One your own ad blocker stopped is marked "blocked" and is not counted against the site. The panel stays with the recorded site while you look at other tabs. dataLayer pushes are recorded from the first one, with or without a GTM container.
 4. Press **Stop**. The score, verdict and findings appear under **Findings**; **Show hit** jumps to the hit a finding is about, and **Open full report** shows the same HTML report the CLI writes, in English or Turkish. **Start over** goes back to setup, keeping the recording in History unless you untick it.
 
 | Panel control | What it does |

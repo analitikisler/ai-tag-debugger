@@ -2,7 +2,7 @@
 // checkRun, the metrics and the HTML report work on a hand-made recording unchanged. Values are kept as captured,
 // the way --keep-bodies keeps them in the CLI: user data is marked (userData: { fields, plain }) but not replaced.
 // redactRun() replaces it on the way out: exports and anything sent to a model.
-import { parseTrackingRequest, providerOf, vendorOf } from "../core/parsers.js";
+import { cspCall, parseTrackingRequest, providerOf, vendorOf } from "../core/parsers.js";
 import { redactBody, redactParams, redactPush, redactUrl, siteOf } from "../core/redact.js";
 import { splitRun } from "../core/frames.js";
 import { callersOf, containerOf, isContainerId } from "../core/containers.js";
@@ -61,7 +61,7 @@ export const labelsFor = (lang) => {
 };
 
 /** Event kinds a recording stores; see extension/worker.js and extension/bridge.js. */
-export const KINDS = ["step", "request", "status", "push", "load", "message", "cookies", "page", "doc", "error"];
+export const KINDS = ["step", "request", "status", "push", "load", "message", "csp", "cookies", "page", "doc", "error"];
 
 /**
  * The run for one recording.
@@ -108,8 +108,9 @@ export function buildRun(events, info) {
   };
   const step = (label, extra = {}) => steps.push({ index: steps.length, label, ...extra });
 
+  const errors = new Map(); // requestId -> the browser's name for why it failed
   const software = new Map(); // requestId -> the server software a response named
-  for (const e of sorted) if (e.kind === "status") { statuses.set(e.requestId, e.status); if (e.software) software.set(e.requestId, e.software); }
+  for (const e of sorted) if (e.kind === "status") { statuses.set(e.requestId, e.status); if (e.software) software.set(e.requestId, e.software); if (e.error) errors.set(e.requestId, e.error); }
 
   for (const e of sorted) {
     if (e.kind === "step") {
@@ -163,6 +164,7 @@ export function buildRun(events, info) {
         step: current(), pageUrl: topUrl, t: e.t, method: e.method ?? "GET", url: e.url, type: e.type ?? "other",
         vendor: vendorOf(e.url), provider: provider.key, ...body, blocked: false,
         status: statuses.has(e.requestId) ? statuses.get(e.requestId) : null, ...(frame ? { frame } : {}),
+        ...(errors.has(e.requestId) ? { error: errors.get(e.requestId) } : {}),
         ...(software.has(e.requestId) ? { serverSoftware: software.get(e.requestId) } : {}),
       };
       if (add("network", network, call)) calls.set(e.requestId, call);
@@ -190,6 +192,13 @@ export function buildRun(events, info) {
         ...(entry.how === "parser" ? {} : { callers: callersOf(entry.frames, entry.documentUrl) }),
         page: pagePath(entry.page), doc: String(entry.doc ?? "").slice(0, 16), step: current(), t: e.t, ...(frame ? { frame } : {}),
       });
+      continue;
+    }
+    if (e.kind === "csp") {
+      const call = cspCall(e.entry);
+      if (!call || (chosen && !providerOf(call.url).always && !chosen.has(call.provider))) continue;
+      const frame = e.top === false ? frameOf(e.frameUrl, topUrl) : null;
+      add("network", network, { step: current(), pageUrl: topUrl, t: e.t, ...call, ...(frame ? { frame } : {}) });
       continue;
     }
     if (e.kind === "message") {

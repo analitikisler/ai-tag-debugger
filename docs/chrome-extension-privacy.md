@@ -10,7 +10,7 @@ The ai tag debugger Chrome extension records the analytics and advertising track
 
 Only while you are recording, and only in the tab you are recording:
 
-- **Tracking requests** the page sends to analytics and ad platforms (GA4, Google Ads, Meta, TikTok and others): their addresses and contents, and whether they succeeded.
+- **Tracking requests** the page sends to analytics and ad platforms (GA4, Google Ads, Meta, TikTok and others): their addresses and contents, and whether they succeeded, or why not (an ad blocker, or the site's own security policy).
 - **The page's dataLayer** (the messages the site passes to its tags) and the **Google tag's consent state**.
 - **The page's address and title**, and which tag containers ran on it.
 - **The site's cookies by name.** A cookie's value is never kept: only a short one-way hash of it, so the extension can tell that a cookie changed.

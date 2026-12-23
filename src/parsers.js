@@ -114,6 +114,8 @@ export function parseGa4(url, postData) {
     for (const [k, v] of new URLSearchParams(line)) merged.set(k, v);
     const items = [...merged].filter(([k]) => /^pr\d+$/.test(k)).map(([, v]) => v);
     const user = [...merged].filter(([k]) => isUserDataKey(k));
+    // User properties past GA4's limits (24 characters for a name, 36 for a value), by name only: a value can be personal.
+    const longUserProps = [...merged].filter(([k, v]) => /^upn?\./.test(k) && (k.replace(/^upn?\./, "").length > 24 || v.length > 36)).map(([k]) => k.replace(/^upn?\./, ""));
     // GA4 makes first_visit and session_start from these flags on another hit; they are never sent by name.
     const autoEvents = [["_fv", "first_visit"], ["_ss", "session_start"]].filter(([flag]) => merged.has(flag)).map(([, name]) => name);
     return {
@@ -128,6 +130,7 @@ export function parseGa4(url, postData) {
       ...(autoEvents.length ? { autoEvents } : {}),
       // Whether the hit carried the site's user ID (uid), not the ID itself: the login check only needs to know.
       ...(merged.get("uid") ? { hasUserId: true } : {}),
+      ...(longUserProps.length ? { longUserProps } : {}),
       ...(user.length ? { userFields: Object.fromEntries(user) } : {}),
       url,
     };
@@ -551,6 +554,18 @@ export function providerOf(url) {
   if (/^GTM-[A-Z0-9]+$/.test(id)) return of("gtm");
   if (/\/gtag\/js$/.test(u.pathname) && id.startsWith("G-")) return of("ga4");
   return null;
+}
+
+/**
+ * The network entry for a request the site's Content-Security-Policy refused ({ url, directive } from the page hook),
+ * or null when it was not to a vendor. The page can send the hook's event itself, so both fields are checked.
+ */
+export function cspCall(entry) {
+  const url = String(entry?.url ?? "").slice(0, 16384);
+  const provider = providerOf(url);
+  if (!provider) return null;
+  const directive = /^[a-z-]{1,40}$/.test(entry?.directive) ? entry.directive : "default-src";
+  return { method: "", url, type: "other", vendor: vendorOf(url), provider: provider.key, blocked: false, status: "failed", csp: directive };
 }
 
 /**

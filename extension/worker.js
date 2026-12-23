@@ -225,15 +225,18 @@ const softwareOf = (headers) => {
   const v = headers?.find((h) => h.name.toLowerCase() === "x-tagging-server")?.value ?? "";
   return /^[\w.-]{1,40}$/.test(v) ? v : null;
 };
-const onDone = (details, status, software = null) => {
+const onDone = (details, status, { software = null, error = null } = {}) => {
   if (!recorded.has(details.requestId)) return;
   recorded.delete(details.requestId);
-  recordingFor(details.tabId).then((a) => a && record(a.rec, { kind: "status", requestId: details.requestId, status, ...(software ? { software } : {}) })).catch(() => {});
+  recordingFor(details.tabId).then((a) => a && record(a.rec, { kind: "status", requestId: details.requestId, status, ...(software ? { software } : {}), ...(error ? { error } : {}) })).catch(() => {});
 };
-chrome.webRequest.onCompleted.addListener((d) => onDone(d, d.statusCode, softwareOf(d.responseHeaders)), { urls: ["http://*/*", "https://*/*"] }, ["responseHeaders"]);
+chrome.webRequest.onCompleted.addListener((d) => onDone(d, d.statusCode, { software: softwareOf(d.responseHeaders) }), { urls: ["http://*/*", "https://*/*"] }, ["responseHeaders"]);
 // A request the browser cancelled (a goodbye hit as the page is left, a page that navigated away) is "aborted": it may
-// well have been sent, and it says nothing about the site's setup, so it is no failure.
-chrome.webRequest.onErrorOccurred.addListener((d) => onDone(d, d.error === "net::ERR_ABORTED" ? "aborted" : "failed"), { urls: ["http://*/*", "https://*/*"] });
+// well have been sent, and it says nothing about the site's setup, so it is no failure. Neither is an answer the
+// browser kept from the page (opaque response or cross-origin rules): the platform had the request by then.
+const NOT_FAILED = /^net::ERR_(ABORTED|BLOCKED_BY_ORB|BLOCKED_BY_RESPONSE.*)$/;
+// Any other error keeps its name: it tells an ad blocker (ERR_BLOCKED_BY_CLIENT) from a network failure.
+chrome.webRequest.onErrorOccurred.addListener((d) => (NOT_FAILED.test(d.error) ? onDone(d, "aborted") : onDone(d, "failed", { error: d.error })), { urls: ["http://*/*", "https://*/*"] });
 
 // ---------- navigation ----------
 
@@ -591,7 +594,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // From bridge.js: an event the page hook saw. The page could send the same, so it is stored as data only.
   if (msg?.type === "page" && sender.tab && !fromExtensionPage) {
     recordingFor(sender.tab.id).then((a) => {
-      if (!a || a.armed === false || !["push", "load", "message"].includes(msg.kind)) return;
+      if (!a || a.armed === false || !["push", "load", "message", "csp"].includes(msg.kind)) return;
       return record(a.rec, { kind: msg.kind, entry: msg.entry, frameUrl: String(msg.frameUrl ?? ""), top: sender.frameId === 0 }, sender.tab.id);
     }).catch(() => {});
     return false;

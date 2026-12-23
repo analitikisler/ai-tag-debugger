@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, devices } from "playwright";
-import { parseTrackingRequest, isCollectionEndpoint, providerOf, vendorOf, resolveProviders, PROVIDERS } from "./parsers.js";
+import { parseTrackingRequest, cspCall, isCollectionEndpoint, providerOf, vendorOf, resolveProviders, PROVIDERS } from "./parsers.js";
 import { formText, redactBody, redactParams, redactPush, redactUrl, siteOf } from "./redact.js";
 import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError, privateHostChecker } from "./guard.js";
 import { startEgressProxy } from "./egress.js";
@@ -616,6 +616,7 @@ export class AuditSession {
     });
     await this.context.exposeBinding("__atdMessage", (source, m) => this.recordMessage(m, source?.frame));
     await this.context.exposeBinding("__atdLoad", (source, entry) => this.recordLoad(entry, frameInfo(source?.frame)));
+    await this.context.exposeBinding("__atdCsp", (source, entry) => this.recordCsp(entry, frameInfo(source?.frame)));
     await this.context.addInitScript(INIT_SCRIPT);
     this.page = await this.context.newPage();
     this.page.on("pageerror", (err) => this.record("errors", { step: this.currentStep, message: this.scrub(cutText(String(err?.message ?? err), ENTRY_LIMITS.error)) }));
@@ -946,6 +947,13 @@ export class AuditSession {
       t: Date.now(),
       seq: ++this.seq,
     });
+  }
+
+  /** A request to a vendor the site's Content-Security-Policy refused: it never became a request the listeners could see. */
+  recordCsp(entry, frame = null) {
+    const call = cspCall(entry);
+    if (!call || (!providerOf(call.url).always && !this.checks(call.provider))) return;
+    this.record("network", { step: this.currentStep, pageUrl: cutUrl(this.pageAddress()), t: Date.now(), ...call, url: cutUrl(this.scrub(redactUrl(call.url).url)), ...(frame ? { frame } : {}) });
   }
 
   /** The iframe a request came from, as frameInfo gives it; null for the page itself or a worker. */

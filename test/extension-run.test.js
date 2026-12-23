@@ -272,3 +272,24 @@ test("the same GA4 client id on two page loads while analytics_storage is denied
     assert.ok(!analyze.analyze(fine, { lang: "en" }).findings.some((x) => x.check === "client_id_persisted"));
   }
 });
+
+test("a request an ad blocker stopped is this browser's doing, and a network failure keeps its name", () => {
+  const failing = (error) => lib.buildRun([EVENTS[1], { ...EVENTS[3], url: `${GA}&en=page_view` }, { t: 1350, seq: 5, kind: "status", requestId: "r1", status: "failed", ...(error ? { error } : {}) }], { site: "https://shop.example" });
+  const checks = (r) => analyze.analyze(r).findings.filter((f) => /^hit_/.test(f.check));
+  const [blocked, ...rest] = checks(failing("net::ERR_BLOCKED_BY_CLIENT"));
+  assert.equal(rest.length, 0);
+  assert.equal(`${blocked.severity}:${blocked.check}`, "info:hit_blocked");
+  assert.match(blocked.detail, /\(GA4\)/);
+  const [dns] = checks(failing("net::ERR_NAME_NOT_RESOLVED"));
+  assert.equal(`${dns.severity}:${dns.check}`, "broken:hit_failed");
+  assert.match(dns.detail, /net::ERR_NAME_NOT_RESOLVED/);
+  // Recordings made before the error was kept still read as failures.
+  assert.equal(checks(failing())[0].check, "hit_failed");
+});
+
+test("a request the site's policy refused is kept as a network call, not as a hit", () => {
+  const csp = (url, directive = "connect-src") => ({ t: 1300, seq: 4, kind: "csp", top: true, entry: { url, directive } });
+  const built = lib.buildRun([EVENTS[1], csp(`${GA}&en=purchase`), csp("https://cdn.shop.example/a.js"), csp("https://www.facebook.com/tr", "<b>")], { site: "https://shop.example" });
+  assert.equal(built.hits.length, 0);
+  assert.deepEqual(built.network.map((c) => [c.provider, c.csp]), [["ga4", "connect-src"], ["meta", "default-src"]]);
+});

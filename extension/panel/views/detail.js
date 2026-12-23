@@ -228,7 +228,7 @@ function requestCard(row) {
   const size = row.e.body ? ` · ${row.e.body.length} B` : "";
   const ep = row.endpoint ?? (row.callKind ? { kind: "setCookie" } : null);
   return card(d.requestSec, { right: host, key: `rq:${row.key}`, openDefault: row.kind === "call", body: [
-    el("div", { class: "req" }, el("span", { class: "m", text: `${row.e.method ?? "GET"} ${row.status ?? ""}${size}` }),
+    el("div", { class: "req" }, el("span", { class: "m", text: `${row.e.method ?? "GET"} ${row.status ?? ""}${row.error ? ` ${row.error}` : ""}${size}` }),
       ep ? [" · ", ep.kind === "gateway" ? m().routes.endpoint.forwarded(ep.to) : ep.kind === "setCookie" ? m().events.setCookie : m().routes.endpoint[ep.kind]] : null,
       el("br"), url,
       row.e.body && row.batch ? [el("br"), el("br"), row.e.body.split("\n").filter(Boolean)[row.batch.index - 1] ?? ""] : null),

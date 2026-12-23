@@ -4,7 +4,8 @@
 import { messages } from "./i18n.js";
 import { isOwnAddress } from "./redact.js";
 import { campaignParamsIn } from "./campaign.js";
-import { CONSENT_SIGNALS, PROVIDERS } from "./parsers.js";
+import { CONSENT_SIGNALS, PROVIDERS, providerLabel } from "./parsers.js";
+import { decodeGa4Item } from "./glossary.js";
 import { containersNotRun, duplicateLoads, loadSources, scriptFailed, splitLayers } from "./containers.js";
 import { messageOutcomes, widgetSummaries, widgetsOf } from "./frames.js";
 
@@ -129,8 +130,68 @@ export function paramOf(hit, name) {
   return undefined;
 }
 
+/** Whether a request's error says the browser itself stopped it (an ad blocker, a privacy extension, a company policy). */
+export const stoppedInBrowser = (error) => /^net::ERR_BLOCKED_BY_(CLIENT|ADMINISTRATOR)$/.test(error ?? "");
+// Platforms that report no revenue for a value sent without its currency.
+const VALUE_NEEDS_CURRENCY = new Set(["ga4", "meta", "tiktok"]);
 const isPurchase = (hit) => canonicalEvent(hit.name) === "purchase";
 export const EMPTY_LIST = /^\s*(\[\s*\])?\s*$/;
+
+// What GA4 keeps of a hit (support.google.com/analytics/answer/9267744; 360 properties keep more parameters).
+const GA4_LIMITS = { eventName: 40, params: 25, paramName: 40, paramValue: 100, items: 200 };
+const GA4_PAGE_LIMITS = { page_title: 300, page_referrer: 420, page_location: 1000 };
+// A letter first, then letters, digits and underscores. Google allows letters outside English, so ş and ğ are fine.
+const GA4_NAME = /^\p{L}[\p{L}\p{M}\p{N}_]*$/u;
+const GA4_RESERVED = /^(_|ga_|google_|firebase_|gtag\.)/;
+
+/** What is wrong with a GA4 event name: "reserved", "long" or "characters", or null when it follows Google's rules. */
+export function ga4NameProblem(name) {
+  if (GA4_RESERVED.test(name)) return "reserved";
+  if (!GA4_NAME.test(name)) return "characters";
+  return name.length > GA4_LIMITS.eventName ? "long" : null;
+}
+
+/** Where a GA4 hit goes past what GA4 keeps, as { kind, name?, n?, max? }. The text is left to the caller. */
+export function ga4LimitProblems(hit) {
+  const out = [];
+  const own = Object.entries(hit.params ?? {}).filter(([k]) => k !== "items" && !(k in GA4_PAGE_LIMITS));
+  if (own.length > GA4_LIMITS.params) out.push({ kind: "params", n: own.length, max: GA4_LIMITS.params });
+  for (const [k, v] of own) {
+    if (k.length > GA4_LIMITS.paramName) out.push({ kind: "paramName", name: k, n: k.length, max: GA4_LIMITS.paramName });
+    // A long link_url on GA4's own click event is GA4's doing, and nobody can shorten it in a tag.
+    if (String(v).length > GA4_LIMITS.paramValue && !isGa4Builtin("ga4", hit.name)) out.push({ kind: "value", name: k, n: String(v).length, max: GA4_LIMITS.paramValue });
+  }
+  for (const [k, max] of Object.entries(GA4_PAGE_LIMITS)) {
+    const n = String(hit.params?.[k] ?? "").length;
+    if (n > max) out.push({ kind: "value", name: k, n, max });
+  }
+  if ((hit.items?.length ?? 0) > GA4_LIMITS.items) out.push({ kind: "items", n: hit.items.length, max: GA4_LIMITS.items });
+  for (const name of hit.longUserProps ?? []) out.push({ kind: "userProp", name });
+  return out;
+}
+
+/**
+ * The items' total when a GA4 purchase's value disagrees with it, else null. Shipping, tax or a discount explains a
+ * difference, and so does a coupon, whose amount no hit carries; without a price on every item there is no total.
+ */
+export function itemsTotalMismatch(hit) {
+  const value = Number(hit.params?.value);
+  if (hit.platform !== "ga4" || !hit.items?.length || !hit.params?.value || !Number.isFinite(value) || value <= 0 || hit.params.coupon) return null;
+  let total = 0;
+  let discount = 0;
+  for (const raw of hit.items) {
+    const it = Object.fromEntries(decodeGa4Item(raw).fields);
+    const [price, quantity] = [Number(it.price), Number(it.quantity ?? 1)];
+    if (!it.price || !Number.isFinite(price) || !Number.isFinite(quantity) || it.coupon) return null;
+    total += price * quantity;
+    discount += (Number(it.discount) || 0) * quantity;
+  }
+  const [shipping, tax] = ["shipping", "tax"].map((k) => Number(hit.params[k]) || 0);
+  // A cent of rounding per line is no disagreement.
+  const near = (sum) => Math.abs(sum - value) <= 0.01 * hit.items.length + 1e-6;
+  const extras = [0, shipping, tax, shipping + tax];
+  return extras.some((x) => near(total + x) || near(total - discount + x)) ? null : Math.round(total * 100) / 100;
+}
 
 /** The page load a hit came from: GA4's page load id (_p) when it has one, else the page address. */
 export function pageOf(hit) {
@@ -370,6 +431,42 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
       ? listed.every((n) => EMPTY_LIST.test(hit.params[n]))
       : hit.platform === "ga4" && !requiresItems && !hasParam(hit, "items");
     if (empty) reportPurchase(hit, "purchase_items_empty", "warning", d.purchaseItemsEmpty(hit.platform, hit.name));
+    // A parameter the plan requires is left to missing_params, which already says it is not there.
+    const planned = (p) => planEventFor(hit)?.required_params?.includes(p) && !hasParam(hit, p);
+    if (value !== undefined && currency === undefined && VALUE_NEEDS_CURRENCY.has(hit.platform) && !planned("currency")) reportPurchase(hit, "purchase_currency_missing", "broken", d.purchaseCurrencyMissing(hit.platform, hit.name, value));
+    // GA4 reads transaction_id only, so an order_id beside it does not help.
+    if (hit.platform === "ga4" && !hit.params?.transaction_id && !planned("transaction_id")) reportPurchase(hit, "purchase_id_missing", "warning", d.purchaseIdMissing(hit.name));
+    const total = itemsTotalMismatch(hit);
+    if (total !== null) reportPurchase(hit, "purchase_total_mismatch", "warning", d.purchaseTotalMismatch(hit.name, value, total));
+  }
+
+  // The same order sent again at a later step, as a thank-you page that is reloaded or opened again does. One event
+  // ID on every send is one event to the platform.
+  const orders = new Map();
+  for (const hit of purchases) {
+    const id = paramOf(hit, "transaction_id");
+    if (id === undefined) continue;
+    const k = `${hit.platform}|${hit.id ?? ""}|${id}`;
+    orders.set(k, [...(orders.get(k) ?? []), hit]);
+  }
+  for (const sends of orders.values()) {
+    const hit = sends.find((h) => h.step !== sends[0].step);
+    if (!hit || (sends[0].eventId && sends.every((h) => h.eventId === sends[0].eventId))) continue;
+    // GA4 drops a repeated order from the same visitor, so there it is worth knowing rather than fixing first.
+    reportPurchase(hit, "purchase_repeated", hit.platform === "ga4" ? "info" : "warning", d.purchaseRepeated(hit.platform, hit.name, paramOf(hit, "transaction_id"), stepLabel(sends[0].step), stepLabel(hit.step)));
+  }
+
+  // GA4's own rules for names and sizes, which it applies without saying so. Once per event, and once per run for the
+  // page fields, which every event repeats.
+  const limitsSeen = new Set();
+  for (const hit of run.hits) {
+    if (hit.platform !== "ga4" || hit.name === "(unnamed)") continue;
+    const once = (k) => !limitsSeen.has(k) && Boolean(limitsSeen.add(k));
+    const at = { ...base, severity: "warning", platform: "ga4", event: hit.name, step: stepLabel(hit.step) };
+    const bad = isGa4Automatic("ga4", hit.name) ? null : ga4NameProblem(hit.name);
+    if (bad && once(`name|${hit.name}`)) findings.push({ ...at, check: "ga4_event_name", detail: d.ga4EventName(hit.name, bad) });
+    const over = ga4LimitProblems(hit).filter((p) => once(p.name in GA4_PAGE_LIMITS ? p.name : p.kind === "userProp" ? `up|${p.name}` : `${hit.name}|${p.kind}|${p.name ?? ""}`));
+    if (over.length) findings.push({ ...at, check: "ga4_limits", detail: d.ga4Limits(hit.name, over) });
   }
 
   // GA4 and Meta reporting the same order with a different value or currency. Purchases are paired
@@ -717,15 +814,32 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     for (const c of run.network ?? []) {
       const bad = c.status === "failed" || (typeof c.status === "number" && c.status >= 400);
       if (!bad || c.blocked || ["gtm", "consent"].includes(c.provider)) continue;
-      const k = `${c.provider}|${c.status}`;
-      const entry = failedCalls.get(k) ?? { provider: c.provider, status: c.status, n: 0, step: c.step };
+      if (c.csp || stoppedInBrowser(c.error)) continue;
+      const k = `${c.provider}|${c.status}|${c.error ?? ""}`;
+      const entry = failedCalls.get(k) ?? { provider: c.provider, status: c.status, error: c.error, n: 0, step: c.step };
       entry.n += 1;
       failedCalls.set(k, entry);
     }
     for (const f of failedCalls.values()) {
-      findings.push({ ...base, severity: "broken", check: "hit_failed", platform: f.provider, step: stepLabel(f.step), detail: d.hitFailed(f.provider, f.n, f.status, stepLabel(f.step)) });
+      findings.push({ ...base, severity: "broken", check: "hit_failed", platform: f.provider, step: stepLabel(f.step), detail: d.hitFailed(f.provider, f.n, f.status, stepLabel(f.step), f.error) });
     }
   }
+
+  // Requests an ad blocker or a browser setting stopped. That is this browser, not the site, so it is no fault to fix,
+  // but a blocked container also explains events that look missing.
+  const stopped = (run.network ?? []).filter((c) => !c.blocked && stoppedInBrowser(c.error));
+  if (stopped.length) findings.push({ ...base, severity: "info", check: "hit_blocked", step: stepLabel(stopped[0].step), detail: d.hitBlocked(stopped.length, [...new Set(stopped.map((c) => providerLabel(c.provider)))]) });
+
+  // Requests the site's own Content-Security-Policy refused: every visitor loses these.
+  const refused = new Map();
+  for (const c of (run.network ?? []).filter((x) => x.csp)) {
+    const k = `${c.provider}|${c.csp}`;
+    const entry = refused.get(k) ?? { ...c, n: 0, hosts: new Set() };
+    entry.n += 1;
+    try { entry.hosts.add(new URL(c.url).hostname); } catch { /* no host to name */ }
+    refused.set(k, entry);
+  }
+  for (const c of refused.values()) findings.push({ ...base, severity: "broken", check: "hit_csp_blocked", ...(c.provider in PROVIDERS ? { platform: c.provider } : {}), step: stepLabel(c.step), detail: d.hitCspBlocked(providerLabel(c.provider), c.n, c.csp, [...c.hosts], stepLabel(c.step)) });
 
   // Events that are not in the plan. Without a plan every event would be listed, which says nothing.
   const unplanned = hasPlan ? [...new Set(run.hits.filter((h) => !planEventFor(h) && !isGa4Builtin(h.platform, h.name)).map((h) => key(h.platform, h.name)))] : [];
@@ -770,7 +884,7 @@ export function groupFindings(findings) {
   return [...groups.values()].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 }
 
-const WRONG_VALUE_CHECKS = new Set(["purchase_value_invalid", "purchase_currency_invalid", "purchase_items_empty", "purchase_mismatch"]);
+const WRONG_VALUE_CHECKS = new Set(["purchase_value_invalid", "purchase_currency_invalid", "purchase_items_empty", "purchase_mismatch", "purchase_currency_missing", "purchase_id_missing", "purchase_total_mismatch"]);
 export const PLAN_BUCKETS = ["implemented", "missing", "missing_params", "wrong_values", "unplanned", "not_checked"];
 
 /**

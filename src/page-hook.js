@@ -1,5 +1,6 @@
 // The script that runs in every page and frame before the site's own: it records dataLayer pushes, Google container
-// loads and iframe messages through window.__atdRecord, __atdLoad and __atdMessage. The CLI exposes those as
+// loads, iframe messages and requests the site's own security policy refused, through window.__atdRecord, __atdLoad,
+// __atdMessage and __atdCsp. The CLI exposes those as
 // Playwright bindings (src/browser.js); the Chrome extension defines them in its page hook (extension/hook-prelude.js),
 // so both capture exactly the same thing.
 
@@ -98,6 +99,19 @@ const MESSAGE_HOOK = `
   }
 `;
 
+// Runs inside INIT_SCRIPT: a request the site's own Content-Security-Policy refuses is stopped inside the page, before
+// anything outside it can see a request, so the tag looks as if it never fired. The browser's own event names it.
+// A report-only policy stops nothing. An inline script or eval has no address and is left out.
+const CSP_HOOK = `
+  let refused = 0;
+  addEventListener("securitypolicyviolation", (e) => {
+    try {
+      if (!e.isTrusted || e.disposition !== "enforce" || !/^https?:/.test(e.blockedURI) || !window.__atdCsp || ++refused > 200) return;
+      window.__atdCsp({ url: String(e.blockedURI).slice(0, 16384), directive: String(e.effectiveDirective) });
+    } catch {}
+  }, true);
+`;
+
 export const INIT_SCRIPT = `(() => {
   const record = (entry, layer = "dataLayer") => {
     let value = entry;
@@ -160,6 +174,7 @@ export const INIT_SCRIPT = `(() => {
   watch("dataLayer");
 ${CONTAINER_HOOK}
 ${MESSAGE_HOOK}
+${CSP_HOOK}
 })();`;
 
 // The page readers below run in the page after a load (Playwright's page.evaluate in the CLI, chrome.scripting in the

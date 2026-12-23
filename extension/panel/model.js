@@ -138,6 +138,7 @@ export function planCheck(hit, plan, items) {
 export function buildModel(events, { platforms = null, plan = null } = {}) {
   const sorted = [...events].sort((a, b) => a.t - b.t || (a.seq ?? 0) - (b.seq ?? 0));
   const status = new Map(sorted.filter((e) => e.kind === "status").map((e) => [e.requestId, e.status]));
+  const errors = new Map(sorted.filter((e) => e.kind === "status" && e.error).map((e) => [e.requestId, e.error]));
   const software = new Map(sorted.filter((e) => e.kind === "status" && e.software).map((e) => [e.requestId, e.software]));
   const chosen = platforms?.length ? new Set(platforms) : null;
   const steps = [];
@@ -186,7 +187,7 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
         hits.forEach((hit, i) => {
           const items = (hit.items ?? []).map(itemOf);
           const row = {
-            key: `${e.requestId}:${i}`, kind: "hit", platform: hit.platform, name: hit.name, hit, items, e, status: st, t: e.t, step: cur.index,
+            key: `${e.requestId}:${i}`, kind: "hit", platform: hit.platform, name: hit.name, hit, items, e, status: st, error: errors.get(e.requestId) ?? null, t: e.t, step: cur.index,
             batch: hits.length > 1 ? { index: i + 1, size: hits.length } : null,
             auto: hit.platform === "ga4" && i > 0 && AUTO.has(hit.name),
             flags: ["_fv", "_ss", "_nsi"].filter((f) => hit.protocol?.[f] !== undefined),
@@ -210,7 +211,7 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
         const row = {
           key: e.requestId, kind: "call", platform: "other", provider: provider?.key ?? null, vendor: vendorOf(e.url) ?? provider?.label ?? (isSetCookie(e.url) ? hostOf(e.url) : null),
           callKind: isSetCookie(e.url) ? "setCookie" : null,
-          name: path, en, e, status: st, t: e.t, step: cur.index, selected: false, flags: [], items: [], wire: wirePairs(e.url, e.body, 0), check: null,
+          name: path, en, e, status: st, error: errors.get(e.requestId) ?? null, t: e.t, step: cur.index, selected: false, flags: [], items: [], wire: wirePairs(e.url, e.body, 0), check: null,
         };
         rows.push(row);
         cur.entries.push(row);

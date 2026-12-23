@@ -43,6 +43,11 @@ Manuel etiket kontrolü bunu yakalar, ama zahmetlidir; bu yüzden her sürümden
 | Geçersiz satın alma değeri | `value` değeri `0`, negatif bir sayı ya da `"ücretsiz"` gibi bir metin olan `purchase` |
 | Geçersiz satın alma para birimi | Para birimi `TRY` yerine `TL` ya da `USD` yerine `usd` olan `purchase` (3 harfli ISO kodu olmalı) |
 | Boş satın alma ürünleri | `items` listesi boş gönderilen `purchase` |
+| Eksik satın alma para birimi ya da sipariş numarası | Plan olmasa bile, `value` ile ama `currency` olmadan ya da `transaction_id` olmadan gönderilen `purchase` |
+| Satın alma toplamı | Ürünlerinin toplamı 90 iken `value` değeri 120 olan ve farkı kargo, vergi ya da indirimle açıklanmayan `purchase` |
+| Tekrarlanan satın alma | Teşekkür sayfası yenilendiğinde aynı sipariş numarasının yeniden gönderilmesi |
+| GA4 kuralları ve sınırları | Boşluk içeren ya da 40 karakteri aşan bir event adı ya da GA4'ün hata vermeden kestiği, 100 karakteri aşan bir parametre değeri. Parametre sınırı standart mülkler içindir; 360 mülkleri daha fazlasını saklar |
+| Sitenin güvenlik politikasının engellediği istekler | Sitenin Content-Security-Policy başlığı `connect.facebook.net` adresine izin vermediği için Meta pikselinin hiç kimsede yüklenmemesi |
 | Satın alma uyuşmazlığı | Aynı sipariş numarası için GA4'ün 120, Meta'nın 115 gönderdiği durum |
 | Tekrarlar | Tek bir tıklamayla iki kez gönderilen `add_to_cart` |
 | Çerez onayı | Ziyaretçi çerezleri kabul etmeden fire olan Meta `PageView`, eksik ya da çok geç ayarlanmış Consent Mode varsayılanı, eksik Consent Mode v2 sinyalleri (`ad_user_data`, `ad_personalization`), onaydan önce ayarlanan takip çerezleri, `decline_cookies` yolculuğu reddettikten sonra hâlâ aktif olan etiket ya da çerezler, hiçbir şey yapmayan bir reddetme düğmesi, sayfanın gönderdiği ama Google etiketinin hiç uygulamadığı bir Consent Mode varsayılanı (ör. `gtag()` yerine düz bir dizi olarak gönderilen). Bir onay platformunun GTM içinde ayarladığı ve dataLayer'da hiç görünmeyen varsayılan ve güncellemeler, Google etiketinin kendi durumundan okunur |
@@ -298,7 +303,7 @@ Bir çalıştırma `--against` kullandığında raporda bir **Plan ve site** bö
 | Uygulanmış | Planlandı, fire oldu, gerekli parametrelerin tümü var, değer sorunu yok |
 | Eksik | Çalıştırmanın gezdiği bir yolculuk için planlandı, ama hiç fire olmadı |
 | Parametre eksik | Fire oldu, ama gerekli bir parametre yok |
-| Hatalı değer | Fire oldu, değer sorunu var; satın alma değeri, para birimi ve ürün kontrollerinin aynısından |
+| Hatalı değer | Fire oldu, değer sorunu var; satın alma değeri, para birimi, sipariş numarası ve ürün kontrollerinin aynısından |
 | Planda yok | Fire oldu, ama planda değil (GA4'ün otomatik ve geliştirilmiş ölçüm event'leri hiçbir zaman bu gruba girmez) |
 | Kontrol edilmedi | Planlandı, ama yolculuğu ya da platformu bu çalıştırmanın parçası değildi |
 
@@ -795,7 +800,7 @@ Sonra `chrome://extensions` adresini açın, Geliştirici modunu açın, **Paket
 
 1. Siteyi açın. İlk kullanımda kısa bir tur gösterilir. Kurulumda test edilecek platformları seçin (sayfada bulunanlar "sayfada" diye işaretlenir; diğerleri yine kaydedilir ve "Seçilmeyenler" filtresinin arkasında durur), isterseniz bir ölçüm planı (`measurement-plan.json`) ekleyin ve **Kaydı başlat**'a basın. İlk sayfanın etiketleri de kaydedilsin diye sayfa yeniden yüklenir; platformlar ve plan site başına saklanır.
 2. Seçenekler: kayıt başlarken sayfayı yeniden yükle (varsayılan olarak açık) ve ilk kez gelen bir ziyaretçi gibi test etmek için önce sitenin çerezlerini temizle.
-3. Gezinin. Her sayfa yüklemesi ve tek sayfalı uygulama rotası bir adımdır; "Sepete ekle" gibi bir sonraki anı adlandırmak için bir ad yazıp **Adımı işaretle**'ye basın. İstekler geldikçe, sayfa sayfa; parametreleri, çözülmüş GA4 ürünleri ve onay durumuyla görünür; başarısız olan ya da 503 alan bir istek işaretlenir, diğerleri işaretlenmez. Siz başka sekmelere bakarken panel kaydedilen sitede kalır. dataLayer push'ları, bir GTM konteyneri olsun ya da olmasın, ilkinden itibaren kaydedilir.
+3. Gezinin. Her sayfa yüklemesi ve tek sayfalı uygulama rotası bir adımdır; "Sepete ekle" gibi bir sonraki anı adlandırmak için bir ad yazıp **Adımı işaretle**'ye basın. İstekler geldikçe, sayfa sayfa; parametreleri, çözülmüş GA4 ürünleri ve onay durumuyla görünür; başarısız olan ya da 503 alan bir istek işaretlenir, diğerleri işaretlenmez. Kendi reklam engelleyicinizin durdurduğu bir istek "engellendi" diye işaretlenir ve siteye karşı sayılmaz. Siz başka sekmelere bakarken panel kaydedilen sitede kalır. dataLayer push'ları, bir GTM konteyneri olsun ya da olmasın, ilkinden itibaren kaydedilir.
 4. **Durdur**'a basın. Puan, karar ve bulgular **Bulgular** sekmesinde görünür; **İsteği göster** bulgunun ilgili olduğu isteğe gider, **Tam raporu aç** ise CLI'ın yazdığı HTML raporun aynısını Türkçe ya da İngilizce gösterir. **Baştan başla** kuruluma döner; işareti kaldırılmadıkça kayıt Geçmiş'te kalır.
 
 | Panel denetimi | Ne yapar |

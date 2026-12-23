@@ -3,7 +3,7 @@
 // `npm test` (it needs a browser); run it with `npm run test:extension`. Nothing leaves the machine: no proxy is used
 // and every host but localhost is unresolvable.
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,9 +99,12 @@ fetch("/g/collect?v=2&tid=G-SST1&cid=9.9&_p=" + Date.now() + "&_s=1&en=page_view
 </script>`);
     }
     // A page that sends a GA4 hit as it is left, as gtag's user_engagement does, named after which load of the
-    // page sent it, so the recording can tell the page it reloads from the page it records.
+    // page sent it, so the recording can tell the page it reloads from the page it records. Its security policy
+    // refuses the Meta pixel, and the stand-in ad blocker below stops its Microsoft Ads one.
     if (new URL(req.url, "http://x").pathname === "/beacon.html") {
-      return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>Beacon</title><script>
+      return res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "img-src 'self' https://bat.bing.com" }).end(`<!doctype html><title>Beacon</title><script>
+new Image().src = "https://www.facebook.com/tr/?id=1&ev=PageView";
+new Image().src = "https://bat.bing.com/action/0?ti=1&evt=pageLoad";
 const ga = (en) => navigator.sendBeacon("https://region1.google-analytics.com/g/collect?v=2&tid=G-BEACON1&cid=1.1&en=" + en);
 const n = Number(sessionStorage.getItem("loads") || 0) + 1;
 sessionStorage.setItem("loads", n);
@@ -134,9 +137,14 @@ const base = `http://localhost:${server.address().port}`;
 let context;
 try {
   await copyCore();
+  // A second extension that blocks one ad host, as an ad blocker does.
+  const blocker = path.join(work, "blocker");
+  await mkdir(blocker);
+  await writeFile(path.join(blocker, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "blocker", version: "1", permissions: ["declarativeNetRequest"], declarative_net_request: { rule_resources: [{ id: "r", enabled: true, path: "rules.json" }] } }));
+  await writeFile(path.join(blocker, "rules.json"), JSON.stringify([{ id: 1, action: { type: "block" }, condition: { urlFilter: "||bat.bing.com" } }]));
   const launch = (dir, profile) => chromium.launchPersistentContext(path.join(work, profile), {
     channel: "chromium", headless: !process.argv.includes("--headed"),
-    args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
+    args: [`--disable-extensions-except=${dir},${blocker}`, `--load-extension=${dir},${blocker}`, "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
   });
 
   // As shipped, before anything is recorded: the panel names the site and offers Record.
@@ -247,6 +255,16 @@ try {
   });
   assert.ok(beaconHits.includes("page_view_load_2"), `the reloaded page's hit is recorded (${beaconHits.join(", ")})`);
   assert.ok(!beaconHits.includes("goodbye_load_1"), `the page being left is not (${beaconHits.join(", ")})`);
+
+  const lost = await beaconPanel.evaluate(async () => {
+    const { listRecordings, getEvents } = await import("../lib/store.js");
+    const { buildRun } = await import("../lib/run.js");
+    const { analyze } = await import("../lib/analyze.js");
+    const [rec] = await listRecordings();
+    return analyze(buildRun(await getEvents(rec.id), { site: rec.site })).findings.filter((f) => /^hit_(csp_)?blocked$/.test(f.check)).map((f) => `${f.severity}:${f.check}: ${f.detail}`);
+  });
+  assert.ok(lost.some((x) => /^broken:hit_csp_blocked: .*Meta.*img-src.*www\.facebook\.com/.test(x)), `the site's policy is named (${lost.join(" | ")})`);
+  assert.ok(lost.some((x) => /^info:hit_blocked: .*\(Microsoft Ads\)/.test(x)), `the ad blocker is named (${lost.join(" | ")})`);
 
   // The ai tagging server: connected for the site in the panel, its trace of the page's hit lands under that hit.
   const sstTab = await context.newPage();

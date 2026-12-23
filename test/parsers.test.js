@@ -207,3 +207,8 @@ test("a Meta event sent in a POST body, form-encoded or as multipart form data, 
   // Still a hit without its body, so the request is answered locally either way.
   assert.equal(parseTrackingRequest("https://www.facebook.com/tr/", null)[0].name, "(unnamed)");
 });
+
+test("user properties past GA4's limits are named without their values", () => {
+  const [hit] = parseTrackingRequest(`https://region1.google-analytics.com/g/collect?v=2&tid=G-1&en=a&up.tier=gold&up.note=${"n".repeat(37)}&upn.${"k".repeat(25)}=1`);
+  assert.deepEqual(hit.longUserProps, ["note", "k".repeat(25)]);
+});

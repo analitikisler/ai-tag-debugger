@@ -239,3 +239,62 @@ test("an image file name with an @ in it is not an email address", () => {
   const withEmail = checkRun({ events: [] }, run({ hits: [hit("ga4", "view_item", 3, { contact: "jane.doe@gmail.com" })] }));
   assert.equal(withEmail.filter((f) => f.check === "pii").length, 1);
 });
+
+const purchaseChecks = (hits, p = { events: [] }) => checkRun(p, run({ hits })).filter((f) => f.check.startsWith("purchase_")).map((f) => `${f.severity}:${f.check}:${f.platform}`);
+const GA4_BUY = { value: "30", currency: "EUR", transaction_id: "T1", items: "x" };
+
+test("a purchase with a value and no currency, or a GA4 one with no order ID, is flagged without a plan", () => {
+  const { currency, ...noCurrency } = GA4_BUY;
+  const { transaction_id, ...noId } = GA4_BUY;
+  assert.deepEqual(purchaseChecks([hit("ga4", "purchase", 4, noCurrency)]), ["broken:purchase_currency_missing:ga4"]);
+  assert.deepEqual(purchaseChecks([hit("meta", "Purchase", 4, { value: "30" })]), ["broken:purchase_currency_missing:meta"]);
+  assert.deepEqual(purchaseChecks([hit("ga4", "purchase", 4, noId)]), ["warning:purchase_id_missing:ga4"]);
+  assert.deepEqual(purchaseChecks([hit("ga4", "purchase", 4, { ...noId, order_id: "T1" })]), ["warning:purchase_id_missing:ga4"], "GA4 does not read order_id");
+  // The plan's own check already reports a parameter it requires.
+  const p = { events: [{ platform: "ga4", name: "purchase", required_params: ["currency", "transaction_id"] }] };
+  assert.deepEqual(purchaseChecks([hit("ga4", "purchase", 4, { value: "30", items: "x" })], p), []);
+});
+
+test("a purchase value its items do not add up to is flagged unless the hit explains the difference", () => {
+  const items = ["idA~nmShirt~pr10~qt2", "idB~nmHat~pr5~qt1"];
+  const of = (params, its = items) => purchaseChecks([hit("ga4", "purchase", 4, { ...GA4_BUY, ...params }, { items: its })]);
+  assert.deepEqual(of({ value: "25" }), []);
+  assert.deepEqual(of({ value: "40" }), ["warning:purchase_total_mismatch:ga4"]);
+  assert.deepEqual(of({ value: "32", shipping: "5", tax: "2" }), []);
+  assert.deepEqual(of({ value: "20", coupon: "SAVE5" }), []);
+  assert.deepEqual(of({ value: "20" }, ["idA~pr10~qt2~ds2.5", "idB~pr5~qt1"]), [], "an item discount explains it");
+  assert.deepEqual(of({ value: "40" }, ["idA~pr10", "idB~nmHat"]), [], "an item with no price leaves no total");
+});
+
+test("the same order sent again at a later step is flagged unless both sends share an event ID", () => {
+  const buy = (platform, name, step, extra) => hit(platform, name, step, GA4_BUY, { id: "1", ...extra });
+  assert.deepEqual(purchaseChecks([buy("ga4", "purchase", 3), buy("ga4", "purchase", 4)]), ["info:purchase_repeated:ga4"]);
+  assert.deepEqual(purchaseChecks([buy("meta", "Purchase", 3), buy("meta", "Purchase", 4)]), ["warning:purchase_repeated:meta"]);
+  assert.deepEqual(purchaseChecks([buy("meta", "Purchase", 3, { eventId: "e" }), buy("meta", "Purchase", 4, { eventId: "e" })]), []);
+  assert.deepEqual(purchaseChecks([buy("meta", "Purchase", 3), buy("meta", "Purchase", 4, { id: "2" })]), [], "two pixels get one send each");
+});
+
+test("GA4 event names that break Google's rules are flagged, and names in other alphabets are not", () => {
+  const names = ["add to cart", "2nd_view", "ga_custom", "x".repeat(41), "satın_alma_başladı", "view_item", "session_start"];
+  const bad = checkRun({ events: [] }, run({ hits: [...names.map((n) => hit("ga4", n, 1)), hit("meta", "Add To Cart", 1)] })).filter((f) => f.check === "ga4_event_name");
+  assert.deepEqual(bad.map((f) => f.event), names.slice(0, 4));
+});
+
+test("GA4 parameters past the limits are reported once per event, and page fields once per run", () => {
+  const long = { note: "n".repeat(101), page_location: `https://x/?${"q".repeat(1000)}` };
+  const limits = (hits, lang) => checkRun({ events: [] }, run({ hits }), { lang }).filter((f) => f.check === "ga4_limits");
+  const found = limits([hit("ga4", "a", 1, long), hit("ga4", "a", 2, long), hit("ga4", "b", 2, { page_location: long.page_location })]);
+  assert.equal(found.length, 1);
+  assert.match(found[0].detail, /"note" is 101 characters \(limit 100\); "page_location" is \d+ characters \(limit 1000\)/);
+  const many = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`p${i}`, "1"]));
+  assert.match(limits([hit("ga4", "a", 1, many)])[0].detail, /26 parameters/);
+  assert.match(limits([hit("ga4", "a", 1, {}, { longUserProps: ["tier"] })], "tr")[0].detail, /"tier" kullanıcı özelliği çok uzun/);
+  assert.deepEqual(limits([hit("ga4", "click", 1, { link_url: "u".repeat(200) }), hit("ga4", "a", 1, { note: "n".repeat(100) })]), []);
+});
+
+test("a request the site's security policy refused is a broken finding naming the directive and host", () => {
+  const network = [{ step: 1, url: "https://connect.facebook.net/en_US/fbevents.js", provider: "meta", vendor: "Meta", status: "failed", csp: "script-src-elem", blocked: false }];
+  const [f] = checkRun({ events: [] }, run({ network })).filter((x) => x.check === "hit_csp_blocked");
+  assert.equal(f.severity, "broken");
+  assert.match(f.detail, /script-src-elem directive does not allow connect\.facebook\.net/);
+});

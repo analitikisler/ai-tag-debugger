@@ -5,7 +5,7 @@ import { LANGUAGES } from "../core/i18n.js";
 import { buildRun, labelsFor } from "../lib/run.js";
 import { analyze, captureJson, readPlan, reportHtml } from "../lib/analyze.js";
 import { deleteRecording, getEvents, getRecording, listRecordings, putRecording } from "../lib/store.js";
-import { canonicalEvent } from "../core/checks.js";
+import { canonicalEvent, stoppedInBrowser } from "../core/checks.js";
 import { buildModel, OFFERED } from "./model.js";
 import { platformsInPage } from "./detect.js";
 import { state, m, setRender, actions, load, save } from "./state.js";
@@ -23,7 +23,7 @@ import { installKeys } from "./keys.js";
 const TABS = ["events", "dataLayer", "consent", "findings", "history"];
 const SEVERITIES = ["broken", "risk", "warning", "info"];
 // Checks about an event or a setup that is missing: there is no hit to jump to.
-const ABSENT = new Set(["missing_event", "ga4_automatic_event", "planned_out_of_scope", "journey_incomplete", "consent_default_missing", "page_blocked", "page_crashed", "container_not_run", "container_failed", "container_held"]);
+const ABSENT = new Set(["missing_event", "ga4_automatic_event", "planned_out_of_scope", "journey_incomplete", "consent_default_missing", "page_blocked", "page_crashed", "container_not_run", "container_failed", "container_held", "hit_csp_blocked"]);
 const DEFAULT_PLATFORMS = ["ga4", "google_ads", "meta"];
 // Opened as a page (panel.html?tab=<id>) instead of in the side panel, it follows that tab: for a separate window,
 // and for the end-to-end test, which cannot open Chrome's side panel.
@@ -662,9 +662,10 @@ Object.assign(actions, {
     const step = mdl.steps.find((s) => s.label === f.step);
     // A failed request points at the failed row itself.
     if (f.check === "hit_failed") {
-      const bad = mdl.rows.filter((r) => r.kind === "hit" && r.platform === f.platform && (r.status === "failed" || r.status >= 400));
+      const bad = mdl.rows.filter((r) => r.kind === "hit" && r.platform === f.platform && (r.status === "failed" || r.status >= 400) && !stoppedInBrowser(r.error));
       return (step ? bad.find((r) => r.step === step.index) : null) ?? bad[0] ?? null;
     }
+    if (f.check === "hit_blocked") return mdl.rows.find((r) => stoppedInBrowser(r.error)) ?? null;
     // Findings about something that never happened have no hit to show.
     if (ABSENT.has(f.check) || (!f.platform && !f.event)) return null;
     const same = (r) => !f.event || canonicalEvent(r.name) === canonicalEvent(f.event) || (r.platform === "google_ads" && /^conversion/.test(r.name) && /conversion/i.test(f.event));
