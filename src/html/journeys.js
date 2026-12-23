@@ -11,6 +11,7 @@ import {
   sectionBlock, use, plat, platIcon, badge, chip, n, esc, secs, pathOf, hostPath, safeKey, platformLabel, sortPlatforms, detailHtml,
   whereTarget, missingParamRows, pageTitle, stepTitle, stepAnchor, hitsOf, pushesOf, requestsOf, hitId, pushId, requestId,
   hitFinding,
+  eventKey, pushEvent, pushText, cell,
 } from "./lib.js";
 
 const VP_ORDER = ["desktop", "mobile"];
@@ -18,23 +19,10 @@ const worstOf = (sevs) => sevs.filter((s) => s in SEVERITY_RANK).sort((a, b) => 
 const rankOf = (sev) => SEVERITY_RANK[sev] ?? 9;
 const trunc = (s, max = 40) => { const t = String(s ?? ""); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 const money = (v, c) => (v !== undefined && v !== null && v !== "" ? `${v}${c ? ` ${c}` : ""}` : null);
-const cell = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const vpIcon = (vp) => (vp === "mobile" ? "ui-mobile" : "ui-desktop");
 
 /* ---------- dataLayer pairing, moved from the 0.17 renderer: a hit shows the push and the request behind it ---------- */
 
-// Pixel event names and their GA4 / dataLayer counterparts, so a Meta or TikTok hit can be shown next to the push behind it.
-const EVENT_ALIASES = {
-  pageview: "pageview", viewcontent: "viewitem", addtocart: "addtocart", addtowishlist: "addtowishlist", initiatecheckout: "begincheckout",
-  addpaymentinfo: "addpaymentinfo", purchase: "purchase", completepayment: "purchase", placeanorder: "purchase", lead: "generatelead",
-  completeregistration: "signup", search: "search", contact: "generatelead", submitform: "generatelead", subscribe: "subscribe", starttrial: "starttrial",
-  viewbasket: "viewcart", tracktransaction: "purchase",
-};
-const normName = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const eventKey = (s) => EVENT_ALIASES[normName(s)] ?? normName(s);
-// GTM-style pushes are objects ({event: "add_to_cart"}); gtag.js records arrays (["event", "add_to_cart", {...}]).
-const pushEvent = (value) => (Array.isArray(value) ? (value[0] === "event" ? value[1] : undefined) : value && typeof value === "object" ? value.event : undefined);
-const pushText = (value) => (Array.isArray(value) && typeof value[0] === "string" ? `gtag(${value.map((v) => JSON.stringify(v, null, 2)).join(", ")})` : JSON.stringify(value, null, 2));
 
 // Per run: step index -> event key -> the pushes with that event name. Built once so rendering stays linear.
 const pushIndexCache = new WeakMap();
@@ -60,18 +48,18 @@ function pushIndex(run) {
 function pushesForHit(run, hit) {
   const pushes = pushIndex(run).get(hit.step)?.get(eventKey(hit.name)) ?? [];
   const key = eventKey(hit.name);
-  const twins = run.hits.filter((h) => h.step === hit.step && h.platform === hit.platform && eventKey(h.name) === key);
+  const twins = hitsOf(run, hit.step).filter((h) => h.platform === hit.platform && eventKey(h.name) === key);
   return twins.length > 1 && pushes.length === twins.length ? [pushes[twins.indexOf(hit)]] : pushes;
 }
 
 /* ---------- request parameters ---------- */
 
-/** Parameter rows with a glossary tip: the "?" shows the tip on hover and takes no focus; screen readers read the hidden span. */
-function paramRows(lang, entries) {
+/** Parameter rows with a glossary tip, written once: screen readers read it, and hovering the "?" shows the same text; it takes no focus. */
+function paramRows(lang, entries, platform) {
   return entries.map(([k, v]) => {
-    const tip = paramTip(k, lang);
+    const tip = paramTip(k, lang, platform);
     const isItem = /^pr\d+$/.test(k);
-    return `<tr${isItem ? ' class="pr"' : ""}><th scope="row"><span class="pk">${esc(k)}</span>${tip ? `<span class="q" aria-hidden="true" data-tip="${esc(tip)}">?</span><span class="sr">${esc(tip)}</span>` : ""}</th><td>${isItem ? `<span class="muted">${esc(tip ?? "")}</span>` : esc(v)}</td></tr>`;
+    return `<tr${isItem ? ' class="pr"' : ""}><th scope="row"><span class="pk">${esc(k)}</span>${tip ? `<span class="q"><span aria-hidden="true">?</span><span class="sr">${esc(tip)}</span></span>` : ""}</th><td>${isItem ? `<span class="muted">${esc(tip ?? "")}</span>` : esc(v)}</td></tr>`;
   }).join("");
 }
 
@@ -189,9 +177,9 @@ function hitCard(ctx, t, rows, run, ri, step, hit, k) {
   const items = hit.items?.length ? hit.items.map(decodeGa4Item) : event.filter(([key]) => /^pr\d+$/.test(key)).map(([, v]) => decodeGa4Item(v));
   const missRows = missing.map((key) => `<tr class="jr-mr"><th scope="row"><span class="pk">${esc(key)}</span></th><td>${chip("sev", "broken", esc(m.ui.missing))}</td></tr>`).join("");
   const paramTable = event.length || missing.length
-    ? `<table class="tbl jr-kvt" aria-label="${esc(m.ui.eventParams)}"><tbody>${paramRows(lang, event)}${missRows}</tbody></table>`
+    ? `<table class="tbl jr-kvt" aria-label="${esc(m.ui.eventParams)}"><tbody>${paramRows(lang, event, hit.platform)}${missRows}</tbody></table>`
     : `<p class="muted xs">${esc(m.ui.noParameters)}</p>`;
-  const ctxTable = context.length ? `<details class="card jr-ctx"><summary><span class="t">${esc(m.ui.contextParams)} ${n(context.length)}</span></summary><div class="body"><table class="tbl jr-kvt" aria-label="${esc(m.ui.contextParams)}"><tbody>${paramRows(lang, context)}</tbody></table></div></details>` : "";
+  const ctxTable = context.length ? `<details class="card jr-ctx"><summary><span class="t">${esc(m.ui.contextParams)} ${n(context.length)}</span></summary><div class="body"><table class="tbl jr-kvt" aria-label="${esc(m.ui.contextParams)}"><tbody>${paramRows(lang, context, hit.platform)}</tbody></table></div></details>` : "";
   const pushes = pushesForHit(run, hit);
   const stepPushes = pushesOf(run, step.index);
   const stepCalls = requestsOf(run, step.index);

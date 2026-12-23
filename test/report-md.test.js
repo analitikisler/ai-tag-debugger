@@ -109,7 +109,7 @@ test("journeys are one table row each, flagged steps are grouped, and the not-ch
   assert.match(journeys, /\*\*Flagged steps\*\*\n- checkout · mobile · step 11 "Place the order" · \/thanks\.html · \+6\.7s: GA4 `purchase`, Meta `Purchase`\n- all 4 journeys · step 1 [^\n]*: Meta `PageView`\n- all 4 journeys · step 4 "Add to cart" · \/product\.html · \+2\.6s: GA4 `add_to_cart`/);
   const notChecked = section(md, "Not checked");
   assert.match(notChecked, /^- GTM tag names: no container export given \(`gtm_container` in the config\)\.$/m);
-  assert.match(notChecked, /^- Analytics-only consent: the banner has no such choice\.$/m);
+  assert.match(notChecked, /^- Analytics-only consent: not checked \(the banner has no such choice the tool can make, or that scenario did not run\)\.$/m);
   assert.match(notChecked, /^- Google Ads & TikTok were in scope but the site sent nothing to them\.$/m);
   assert.doesNotMatch(notChecked, /no measurement plan/);
   // Without a plan the first line says so, and the inventory is omitted when nothing was recorded.
@@ -143,10 +143,10 @@ test("the verdict headline follows the verdict key, with a fallback per key and 
   assert.equal(headline([], [run(), run({ journeyId: "browse", completed: false, note: "stuck" })]).headline, "the browse journey did not finish, so its events could not be checked");
   assert.equal(headline([{ ...broken, severity: "risk", check: "before_consent" }], [run()]).headline, "purchase tracking carries a consent or data risk");
   assert.equal(headline([{ ...broken, severity: "warning", check: "duplicate" }], [run()]).headline, "purchase tracking needs attention");
-  assert.equal(headline([{ journey: "checkout", viewport: "desktop", severity: "risk", check: "consent_default_missing", detail: "x" }], [run()]).headline, "the consent default missing check carries a consent or data risk");
+  assert.equal(headline([{ journey: "checkout", viewport: "desktop", severity: "risk", check: "consent_default_missing", detail: "x" }], [run()]).headline, "the Consent Mode default carries a consent or data risk");
   assert.equal(headline([], [run({ hits: [] })]).headline, "no tracking hits were captured");
   assert.deepEqual(headline([], []), { status: "attention", statusText: "Needs attention", headline: "nothing was tested", score: null });
-  assert.equal(headline([], [run()], { events: [{ platform: "ga4", name: "purchase" }] }).headline, "all 1 planned events fired correctly on 1 journey");
+  assert.equal(headline([], [run()], { events: [{ platform: "ga4", name: "purchase" }] }).headline, "the planned event fired correctly on 1 journey");
   assert.equal(headline([], [run()]).headline, "all checks passed on 1 journey");
   // A hand recording passes with planned events it never reached; the sentence counts the ones that fired, not the plan.
   const recording = run({ journeyId: "recording", source: "extension", live: true, dataLayerLog: [], hits: [{ platform: "ga4", name: "view_item", params: {}, step: 1, t: 20 }] });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeGcd, parseTrackingRequest, providerOf } from "../src/parsers.js";
+import { decodeGcd, isCollectionEndpoint, parseTrackingRequest, providerOf } from "../src/parsers.js";
 
 test("parses a GA4 hit with ecommerce params and consent state", () => {
   const [hit] = parseTrackingRequest(
@@ -178,4 +178,32 @@ test("the Google tag's pings to pagead2.googlesyndication.com are Google Ads, wh
   assert.equal(providerOf("https://pagead2.googlesyndication.com/pagead/1p-user-list/10825810614/?random=1").key, "google_ads");
   assert.equal(providerOf("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1").key, "adsense");
   assert.equal(providerOf("https://tpc.googlesyndication.com/simgad/123").key, "adsense");
+});
+
+test("a GA4 batch joined with CRLF, as gtag.js sends it, leaves no carriage return in names or values", () => {
+  const hits = parseTrackingRequest("https://www.google-analytics.com/g/collect?v=2&tid=G-1", "en=purchase&epn.value=10&cu=EUR\r\nen=scroll");
+  assert.deepEqual(hits.map((h) => h.name), ["purchase", "scroll"]);
+  assert.equal(hits[0].params.currency, "EUR");
+});
+
+test("a malformed escape in an Adobe-style path is kept as sent instead of throwing out of the request handler", () => {
+  assert.equal(parseTrackingRequest("https://evil.example/b/ss/%zz/1/s1")[0].id, "%zz");
+});
+
+test("a tag's own script is read as a hit but is not a collection endpoint, so it still loads when hits are answered locally", () => {
+  for (const url of ["https://static.hotjar.com/c/hotjar-123456.js?sv=7", "https://www.clarity.ms/tag/abc123"]) {
+    assert.equal(parseTrackingRequest(url, null)[0].name, "script_load");
+    assert.equal(isCollectionEndpoint(url), false, url);
+  }
+  assert.equal(isCollectionEndpoint("https://a.clarity.ms/collect"), true);
+});
+
+test("a Meta event sent in a POST body, form-encoded or as multipart form data, is read like one in the URL", () => {
+  const [form] = parseTrackingRequest("https://www.facebook.com/tr/", "id=1&ev=Purchase&cd[value]=10&cd[currency]=EUR&eid=ord-9&ud[em]=abc");
+  assert.deepEqual([form.name, form.id, form.params.value, form.eventId, Object.keys(form.userFields)], ["Purchase", "1", "10", "ord-9", ["ud[em]"]]);
+  const part = (name, value) => `------b\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const [multi] = parseTrackingRequest("https://www.facebook.com/tr/", `${part("id", "1")}${part("ev", "Purchase")}${part("cd[value]", "10")}------b--\r\n`);
+  assert.deepEqual([multi.name, multi.id, multi.params.value], ["Purchase", "1", "10"]);
+  // Still a hit without its body, so the request is answered locally either way.
+  assert.equal(parseTrackingRequest("https://www.facebook.com/tr/", null)[0].name, "(unnamed)");
 });

@@ -2,8 +2,9 @@
 // OpenAI-compatible API (Kimi, GLM, DeepSeek, Mistral, Groq, OpenRouter, a local Ollama...).
 //
 // Every provider exposes the same two things:
-//   conversation({ system, tools, firstMessage }) -> { next(), addToolResults(results), addUserText(text) }
-//     next() returns { toolCalls: [{ id, name, input }], stop: "tool_use" | "end" | "refusal" | "max_tokens" }
+//   conversation({ system, tools, firstMessage }) -> { next({ signal }), addToolResults(results), addUserText(text) }
+//     next({ signal }) returns { toolCalls: [{ id, name, input }], stop: "tool_use" | "end" | "refusal" | "max_tokens" };
+//     aborting the signal cancels the request the step stopped waiting for
 //   json({ system, texts, schema }) -> { value } or { error }
 // Tools use one neutral shape: { name, description, schema } where schema is JSON Schema.
 
@@ -37,9 +38,7 @@ export function resolveProviderName(name, env = process.env) {
 
 const NO_API_KEY = `No AI provider key found. Set one of ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, AI_GATEWAY_API_KEY for Vercel AI Gateway, or CLOUDFLARE_API_TOKEN with CLOUDFLARE_ACCOUNT_ID for Cloudflare Workers AI (or OPENAI_COMPATIBLE_BASE_URL for an OpenAI-compatible API), or pick one with --provider. To run without any AI model, replay saved steps with --no-ai.`;
 
-function hasApiKey(env) {
-  return Boolean(env.OPENAI_COMPATIBLE_BASE_URL || env.AI_GATEWAY_API_KEY || (env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID) || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.OPENAI_API_KEY || env.GEMINI_API_KEY || env.GOOGLE_API_KEY);
-}
+const hasApiKey = (env) => KEY_PROVIDERS.some(([, has]) => has(env));
 
 /**
  * @param {{ name?: string, model?: string, baseUrl?: string, client?: any, log?: (msg: string) => void, retry?: { attempts?: number, baseDelayMs?: number, sleep?: (ms: number) => Promise<void> } }} opts
@@ -105,9 +104,9 @@ const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4/accounts";
 // --- Retries -----------------------------------------------------------------
 
 /** How many times a failed model request is tried in all (the first try included). */
-export const MODEL_ATTEMPTS = 3;
+const MODEL_ATTEMPTS = 3;
 /** The wait before the first retry; each later one waits twice as long, give or take some jitter. */
-export const RETRY_BASE_DELAY_MS = 2000;
+const RETRY_BASE_DELAY_MS = 2000;
 /** The longest wait a retry-after header is allowed to ask for, so a run never hangs on one request. */
 const RETRY_AFTER_MAX_MS = 60_000;
 /** How long one request may take before it counts as failed. The SDKs' own 10 minutes would outlast the step. */
@@ -179,10 +178,13 @@ function compatibleModel(model, env) {
 }
 
 /** The model to use: an explicit id, `cheap` for the provider's small CI model, else the default. */
-export function pickModel(name, model) {
+function pickModel(name, model) {
   if (model === "cheap") return PROVIDERS[name]?.cheapModel ?? PROVIDERS[name]?.defaultModel ?? model;
   return model ?? PROVIDERS[name].defaultModel;
 }
+
+/** The variables that turn a provider on, as the help and the "no key" line name them: the same set KEY_PROVIDERS reads. */
+export const AI_KEY_HELP = "ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, AI_GATEWAY_API_KEY, CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID or OPENAI_COMPATIBLE_BASE_URL";
 
 const KEY_PROVIDERS = [
   ["vercel", (env) => env.AI_GATEWAY_API_KEY],
@@ -198,7 +200,7 @@ const KEY_PROVIDERS = [
  * "AI: anthropic (claude-opus-5-5) via Cloudflare AI Gateway · also set: gemini (pick with --provider)".
  */
 export function aiStatus(opts = {}, env = process.env) {
-  if (!opts.name && !KEY_PROVIDERS.some(([, has]) => has(env))) return "AI: no key set (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, AI_GATEWAY_API_KEY or CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID)";
+  if (!opts.name && !KEY_PROVIDERS.some(([, has]) => has(env))) return `AI: no key set (${AI_KEY_HELP})`;
   const name = resolveProviderName(opts.name, env);
   const model = (name === "openai-compatible" ? compatibleModel(opts.model, env) : pickModel(name, opts.model)) ?? "no model set";
   const via = name !== "vercel" && gatewayOptions(name, env).baseURL ? " via Cloudflare AI Gateway" : "";
@@ -239,7 +241,7 @@ function anthropicProvider(client, model) {
       const messages = [{ role: "user", content: firstMessage }];
       const toolDefs = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
       return {
-        async next() {
+        async next({ signal } = {}) {
           const response = await client.beta.messages.create({
             model,
             max_tokens: 16000,
@@ -250,7 +252,7 @@ function anthropicProvider(client, model) {
             output_config: { effort: "low" },
             cache_control: { type: "ephemeral" },
             ...common,
-          });
+          }, { signal });
           if (response.stop_reason === "refusal") return { toolCalls: [], stop: "refusal" };
           messages.push({ role: "assistant", content: response.content });
           const toolCalls = response.content.filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, input: b.input }));
@@ -300,8 +302,8 @@ function openaiProvider(client, model, { compatible = false, label } = {}) {
       ];
       const toolDefs = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } }));
       return {
-        async next() {
-          const response = await client.chat.completions.create({ model, messages, tools: toolDefs, ...effort("low") });
+        async next({ signal } = {}) {
+          const response = await client.chat.completions.create({ model, messages, tools: toolDefs, ...effort("low") }, { signal });
           const choice = response.choices[0];
           const message = choice.message;
           if (message.refusal) return { toolCalls: [], stop: "refusal" };
@@ -333,7 +335,8 @@ function openaiProvider(client, model, { compatible = false, label } = {}) {
           response_format: { type: "json_schema", json_schema: { name: "result", schema, strict: true } },
         });
       } catch (err) {
-        if (!compatible) throw err;
+        // A wrong key, a rate limit or a server error would fail the second call too, and hide the first error behind it.
+        if (!compatible || [401, 403, 429].includes(err?.status) || err?.status >= 500) throw err;
         // No structured outputs here: ask for plain JSON and describe the shape instead.
         response = await client.chat.completions.create({
           model,
@@ -365,8 +368,8 @@ function geminiProvider(ai, model, retry = {}) {
       };
       let pendingNames = new Map();
       return {
-        async next() {
-          const response = await generate({ model, contents, config });
+        async next({ signal } = {}) {
+          const response = await generate({ model, contents, config: signal ? { ...config, abortSignal: signal } : config });
           const candidate = response.candidates?.[0];
           if (!candidate?.content) return { toolCalls: [], stop: candidate?.finishReason === "MAX_TOKENS" ? "max_tokens" : "refusal" };
           contents.push(candidate.content);

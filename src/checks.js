@@ -4,27 +4,29 @@
 import { messages } from "./i18n.js";
 import { isOwnAddress } from "./redact.js";
 import { campaignParamsIn } from "./campaign.js";
-import { CONSENT_SIGNALS } from "./parsers.js";
+import { CONSENT_SIGNALS, PROVIDERS } from "./parsers.js";
 import { containersNotRun, duplicateLoads, loadSources, scriptFailed, splitLayers } from "./containers.js";
 import { messageOutcomes, widgetSummaries, widgetsOf } from "./frames.js";
 
-const platformName = (p) => ({ meta: "Meta", tiktok: "TikTok" })[p] ?? p;
-const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok"]);
-const GOOGLE_PLATFORMS = new Set(["ga4", "google_ads"]);
+const platformName = (p) => PROVIDERS[p] ?? p;
+// Ad pixels with no consent signal of their own: a hit before consent or after a reject is a problem whatever it says.
+export const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok", "pinterest", "snapchat", "x", "linkedin", "microsoft_ads", "criteo"]);
+export const GOOGLE_PLATFORMS = new Set(["ga4", "google_ads"]);
 
 /** Whether a happened before b: an earlier step, or the same step and an earlier time when both have one. */
-const sentBefore = (a, b) => a.step < b.step || (a.step === b.step && a.t != null && b.t != null && a.t < b.t);
+export const sentBefore = (a, b) => a.step < b.step || (a.step === b.step && a.t != null && b.t != null && a.t < b.t);
 
 const EMAIL = /[A-Z0-9._%+-]+(@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Consent Mode v2 added two signals to ad_storage and analytics_storage. Google requires them for EEA/UK traffic.
-const V2_SIGNALS = ["ad_user_data", "ad_personalization"];
+export const V2_SIGNALS = ["ad_user_data", "ad_personalization"];
 // The signals a "reject all" must keep denied. functionality_storage and security_storage cover what
 // the site needs to work, and personalization_storage its own features, so CMPs grant them on reject too.
 const TRACKING_SIGNALS = CONSENT_SIGNALS;
 /** Whether a Google hit says it was sent with any of the tracking signals granted (from gcs, and gcd for the v2 ones). */
 const claimsGranted = (hit) => TRACKING_SIGNALS.some((k) => hit.consent?.[k] === "granted");
-export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_fbp|_fbc|_ttp|_tt_.+|_uet(sid|vid)|_clck|_clsk|_hj.+|_pin_unauth|_scid|IDE|test_cookie|fr|li_.+|_dc_gtm_.+)$/;
-const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
+// The analytics and ad cookies of the vendors the tag inventory names (COOKIE_VENDORS in inventory.js lists the same ones by vendor).
+export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_gac_.+|_fbp|_fbc|_ttp|_tt_.+|ttclid|_uet(sid|vid|msclkid)|MUID|_clck|_clsk|_hj.+|_pin_.+|_pinterest_.+|_scid|sc_at|_cto_.+|cto_.+|__kla_id|IDE|test_cookie|fr|li_.+|_li_.+|bcookie|lidc|UserMatchHistory|_dc_gtm_.+)$/;
+export const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
 
 /**
  * @typedef {{ platform: string, name: string, aliases?: string[], required_params?: string[], journeys?: string[], allow_multiple?: boolean }} PlanEvent
@@ -33,7 +35,7 @@ const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
  */
 
 /** Hosts of server containers seen in the run's network calls, the site's own or Stape's. */
-export function serverEndpoints(run) {
+function serverEndpoints(run) {
   const hosts = new Set();
   for (const c of run.network ?? []) {
     let u;
@@ -60,7 +62,8 @@ const SYNONYMS = {
   begincheckout: ["checkout", "initiatecheckout", "checkoutstart", "checkoutbegin"],
   addshippinginfo: ["checkoutshipping", "shippinginfo"],
   addpaymentinfo: ["checkoutpayment", "paymentinfo", "addpayment"],
-  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted"],
+  // completepayment is TikTok's name for it.
+  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted", "completepayment"],
 };
 const CANONICAL = new Map(Object.entries(SYNONYMS).flatMap(([c, list]) => list.map((a) => [a, c])));
 
@@ -88,9 +91,13 @@ const isGa4Builtin = (platform, name) => isGa4Automatic(platform, name) || (plat
 
 /** Whether a planned event was sent on a run: by name, or for GA4's first_visit and session_start, as a flag on another hit. */
 function eventFired(ev, hits) {
-  if (hits.some((h) => hitMatchesEvent(ev, h))) return true;
+  return hits.some((h) => hitMatchesEvent(ev, h)) || hits.some((h) => carriesAutoEvent(ev, h));
+}
+
+/** Whether a GA4 hit carries the planned event as a flag (first_visit as _fv, session_start as _ss) instead of by name. */
+export function carriesAutoEvent(ev, hit) {
   const name = canonicalEvent(ev.name);
-  return ev.platform === "ga4" && hits.some((h) => h.platform === "ga4" && (h.autoEvents ?? []).some((a) => canonicalEvent(a) === name));
+  return ev.platform === "ga4" && hit.platform === "ga4" && (hit.autoEvents ?? []).some((a) => canonicalEvent(a) === name);
 }
 
 /** Whether a captured hit is the planned event, by its exact name, an alias or a common variant. */
@@ -115,7 +122,7 @@ export function hasParam(hit, name) {
 }
 
 /** A hit's parameter under its own name or the first common alias it carries. */
-function paramOf(hit, name) {
+export function paramOf(hit, name) {
   for (const n of [name, ...(PARAM_ALIASES[name] ?? [])]) {
     if (hit.params?.[n] !== undefined && hit.params[n] !== "") return hit.params[n];
   }
@@ -123,7 +130,7 @@ function paramOf(hit, name) {
 }
 
 const isPurchase = (hit) => canonicalEvent(hit.name) === "purchase";
-const EMPTY_LIST = /^\s*(\[\s*\])?\s*$/;
+export const EMPTY_LIST = /^\s*(\[\s*\])?\s*$/;
 
 /** The page load a hit came from: GA4's page load id (_p) when it has one, else the page address. */
 export function pageOf(hit) {
@@ -174,6 +181,8 @@ function visitorEmailIn(text, hit) {
     site = new URL(hit.params?.page_location ?? hit.pageUrl).hostname;
   } catch { /* no page address */ }
   return [...text.matchAll(EMAIL)].some((m) => {
+    // "logo@2x.png" has the shape of an address and is a file name.
+    if (/\.(png|jpe?g|gif|webp|avif|svg|ico|css|js|woff2?)$/i.test(m[0])) return false;
     const link = LINK_BEFORE.test(text.slice(Math.max(0, m.index - 16), m.index));
     return !(link && isOwnAddress(m[0].replace(/%40/i, "@"), site));
   });
@@ -328,6 +337,8 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
       platform: hits[0].platform,
       event: hits[0].name,
       step: stepLabel(hits[0].step),
+      // The count the sentence names, so the reports show the same number without counting again.
+      sends,
       detail: d.duplicate(hits[0].name, sends),
     });
   }
@@ -490,7 +501,7 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     const events = [...new Set(hits.map((h) => `${h.step}|${canonicalEvent(h.name)}`))];
     if (events.length < 2) continue;
     const names = [...new Set(hits.map((h) => h.name))];
-    findings.push({ ...base, severity: "warning", check: "event_id_reused", platform: hits[0].platform, event: names.join(", "), step: stepLabel(hits[1].step), detail: d.eventIdReused(platformName(hits[0].platform), hits[0].eventId, names, events.length), evidence: hits.map((h) => h.url).join("\n") });
+    findings.push({ ...base, severity: "warning", check: "event_id_reused", platform: hits[0].platform, event: names.join(", "), events: names, step: stepLabel(hits[1].step), detail: d.eventIdReused(platformName(hits[0].platform), hits[0].eventId, names, events.length), evidence: hits.map((h) => h.url).join("\n") });
   }
 
   // With a server container, the Conversions API copy is usually built from the GA4 hit, so the
@@ -676,17 +687,16 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
   // Personal data in hits.
   const piiSeen = new Set();
   for (const hit of legalHits) {
+    if (piiSeen.has(legalKey(hit))) continue;
     let url = hit.url;
     try {
       url = decodeURIComponent(hit.url);
     } catch { /* malformed % sequence, e.g. "50%": search the raw URL */ }
-    const haystack = url + " " + JSON.stringify(hit.params);
-    if (piiSeen.has(legalKey(hit))) continue;
     // User data for ad matching is redacted at capture; userData.plain lists the fields that were not hashed.
     if (hit.userData?.plain?.length) {
       piiSeen.add(legalKey(hit));
       findings.push({ ...base, severity: "risk", check: "pii", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.piiUnhashed(hit.platform, hit.name, hit.userData.plain)) });
-    } else if (visitorEmailIn(haystack, hit)) {
+    } else if (visitorEmailIn(url + " " + JSON.stringify(hit.params), hit)) {
       piiSeen.add(legalKey(hit));
       findings.push({ ...base, severity: "risk", check: "pii", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.pii(hit.platform, hit.name)) });
     }
@@ -718,13 +728,14 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
   }
 
   // Events that are not in the plan. Without a plan every event would be listed, which says nothing.
-  const unplanned = [...new Set(run.hits.filter((h) => !planEventFor(h) && !isGa4Builtin(h.platform, h.name)).map((h) => key(h.platform, h.name)))];
-  if (hasPlan && unplanned.length) {
+  const unplanned = hasPlan ? [...new Set(run.hits.filter((h) => !planEventFor(h) && !isGa4Builtin(h.platform, h.name)).map((h) => key(h.platform, h.name)))] : [];
+  if (unplanned.length) {
     findings.push({ ...base, severity: "info", check: "unplanned_events", detail: d.unplanned(unplanned) });
   }
 
   // Planned events that fired cleanly.
-  const problemKeys = new Set(findings.filter((f) => f.event).map((f) => key(f.platform, f.event)));
+  // A finding about several events at once (a reused event ID) names each in `events`.
+  const problemKeys = new Set(findings.filter((f) => f.event).flatMap((f) => (f.events ?? [f.event]).map((name) => key(f.platform, name))));
   const okKeys = [...new Set(run.hits.filter((h) => planEventFor(h)).map((h) => key(h.platform, h.name)))].filter((k) => !problemKeys.has(k));
   if (okKeys.length) {
     findings.push({ ...base, severity: "ok", check: "matches_plan", detail: d.matches(okKeys) });

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, devices } from "playwright";
@@ -18,17 +18,19 @@ import { containersInPage, googleConsentStateInPage, INIT_SCRIPT, pageProblemInP
 export { containersInPage, googleConsentStateInPage, pageProblemInPage };
 import { fillLoginValue, hasLoginPlaceholder, loginFromEnv, loginRefusal, loginScope, loginScrubber, scrubDeep } from "./login.js";
 
-// Consent banners of the common consent platforms (CMPs), by their container. A cover that matches
-// one of these always blocks the journey, and a reject click is checked against them afterwards.
+const playwrightPackage = createRequire(import.meta.url).resolve("playwright/package.json");
+/** The command that installs the Chromium build this package's Playwright looks for; an unpinned one can fetch another build. */
+export const BROWSER_INSTALL_COMMAND = `npx -y playwright@${JSON.parse(readFileSync(playwrightPackage, "utf8")).version} install chromium`;
+
 let browserInstall = null;
 /** Downloads Chromium with Playwright's own installer. Output goes to stderr, because stdout carries the MCP protocol. */
 export function installBrowser() {
   browserInstall ??= new Promise((resolve, reject) => {
-    const cli = path.join(path.dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js");
+    const cli = path.join(path.dirname(playwrightPackage), "cli.js");
     console.error("ai-tag-debugger: installing the Chromium browser (one time, about a minute)...");
     const child = spawn(process.execPath, [cli, "install", "chromium"], { stdio: ["ignore", 2, 2] });
     child.on("error", reject);
-    child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`Installing the browser failed (exit code ${code}). Run: npx -y playwright@1.65.1 install chromium`))));
+    child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`Installing the browser failed (exit code ${code}). Run: ${BROWSER_INSTALL_COMMAND}`))));
   }).finally(() => { browserInstall = null; });
   return browserInstall;
 }
@@ -136,9 +138,6 @@ export const VIEWPORTS = {
   mobile: devices["Pixel 7"],
 };
 
-// Runs in the page before any site script: reports every dataLayer push
-// (including gtag consent commands) to Node through an exposed binding, so the
-// log survives page navigations.
 // How to start Chrome for --connect, per system: a debugging port, and a profile folder of its own, which Chrome
 // requires for remote debugging and which keeps the audits away from the everyday profile.
 export const CHROME_START = {
@@ -297,10 +296,6 @@ function trackingBody(request) {
   return body ? (body.length > MAX_BODY ? body.slice(0, MAX_BODY) : body) : null;
 }
 
-/**
- * How a scripted run can find the element an action used again: the selector it was given,
- * else a CSS path to the element, else its visible text. Refs only mean something in one run.
- */
 /** Query parameters that only carry the time or a cache-buster, so they differ between a recording and its replay. */
 const STAMP_PARAMS = /^(_|_t|ts|timestamp|cb|cachebust|nocache)$/i;
 /** The address without its timestamp parameters. */
@@ -339,6 +334,10 @@ function restampedAnswers(har) {
 // Text that looks like an email address or phone number is not saved with a click.
 const savableText = (text) => (typeof text === "string" && text && !/@|\d[\d\s().+-]{6,}\d/.test(text) ? text : undefined);
 
+/**
+ * How a scripted run can find the element an action used again: the selector it was given,
+ * else a CSS path to the element, else its visible text. Refs only mean something in one run.
+ */
 async function replayTarget(a, locator) {
   // Only a click keeps its text: a field's text is what was typed in it, not what identifies it.
   const keepText = a.action === "click";
@@ -346,7 +345,8 @@ async function replayTarget(a, locator) {
   const found = await locator
     .evaluate((el) => {
       const text = (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
-      if (window !== window.top) return { text };
+      // No path for an element in an iframe or a shadow root: a selector is looked up from the page's own document.
+      if (window !== window.top || el.getRootNode() !== document) return { text };
       const parts = [];
       for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
         if (n.id && document.querySelectorAll(`#${CSS.escape(n.id)}`).length === 1) {
@@ -519,10 +519,11 @@ export class AuditSession {
     this.rejectStep = null;
     this.cookieLog = []; // each cookie name and domain with the step it was first seen at (never values)
     this.cookieChanges = []; // { step, name, domain, change: added|changed|removed }, never values
-    this.cookieHashes = new Map(); // domain|name -> a hash of the value at the last step, kept in memory only
+    this.cookieHashes = new Map(); // domain|name|path -> { name, domain, hash of the value at the last step }, kept in memory only
     this.cmp = null; // the consent platform and its setup, from detectCmpInPage, with the step it was first seen at
     this.refusedScripts = new Map(); // step -> how many of the page's scripts were refused for coming back as HTML
     this.errors = [];
+    this.logsFull = new Set(); // the logs that reached their limit, so each says so once
     this.dataLayerLog = [];
     this.containerLoads = []; // each Google container script the page added, with how (see src/containers.js)
     this.containerScripts = []; // each container script's answer: status, version, size and load time
@@ -645,7 +646,7 @@ export class AuditSession {
       const frame = this.frameOf(request);
       for (const hit of hits) {
         if (!this.checks(hit.platform)) continue;
-        const entry = { ...capHit(this.redactHit(hit)), step: this.stepForHit(hit), pageUrl: cutUrl(this.scrub(this.page.url())), t: Date.now(), seq: ++this.seq, ...(frame ? { frame } : {}) };
+        const entry = { ...capHit(this.redactHit(hit)), step: this.stepForHit(hit), pageUrl: cutUrl(this.pageAddress()), t: Date.now(), seq: ++this.seq, ...(frame ? { frame } : {}) };
         const late = this.lateFor(hit, entry);
         if (late) Object.assign(entry, late);
         if (this.record("hits", entry)) recorded.push(entry);
@@ -674,7 +675,7 @@ export class AuditSession {
       const vendor = vendorOf(request.url());
       const call = {
         step: this.currentStep,
-        pageUrl: cutUrl(this.scrub(this.opts.keepBodies ? this.page.url() : redactUrl(this.page.url()).url)),
+        pageUrl: cutUrl(this.pageAddress()),
         t: Date.now(),
         method: request.method(),
         url: cutUrl(this.scrub(this.opts.keepBodies ? request.url() : redactUrl(request.url()).url)),
@@ -762,10 +763,17 @@ export class AuditSession {
       const request = route.request();
       let error = null;
       let isMainNavigation = false;
+      // A tab the page opened (target=_blank, window.open) is held to the site like the page itself.
+      let isTopNavigation = false;
       try {
-        isMainNavigation = request.isNavigationRequest() && request.frame() === this.page?.mainFrame();
-      } catch { /* service worker requests have no frame */ }
-      if (isMainNavigation) error = await this.checkUrl(request.url());
+        isTopNavigation = request.isNavigationRequest() && !request.frame().parentFrame();
+        isMainNavigation = isTopNavigation && request.frame() === this.page?.mainFrame();
+      } catch {
+        // Service worker requests have no frame and are no navigation. A navigation without one is a new tab's
+        // first page, asked for before its frame exists.
+        isTopNavigation = request.isNavigationRequest();
+      }
+      if (isTopNavigation) error = await this.checkUrl(request.url());
       else if (this.isPrivate) {
         const u = new URL(request.url());
         if (/^https?:$/.test(u.protocol) && (await this.isPrivate(u.hostname))) error = `${u.hostname} is a private network address.`;
@@ -811,7 +819,6 @@ export class AuditSession {
     return { step: loaded, late: { during: this.currentStep, ms: Math.max(0, entry.t - since) } };
   }
 
-  /** The hit with user data for ad matching redacted, and userData: { fields, plain } when there was any. */
   /** Whether requests of this provider are recorded; with detection on, a known provider seen for the first time joins the list. */
   checks(key) {
     if (this.providers.includes(key)) return true;
@@ -825,6 +832,7 @@ export class AuditSession {
     return this.login ? scrubDeep(value, this.scrub) : value;
   }
 
+  /** The hit with user data for ad matching redacted, and userData: { fields, plain } when there was any. */
   redactHit(raw) {
     return this.keepOut(this.redactUserData(raw));
   }
@@ -840,8 +848,15 @@ export class AuditSession {
     return this.opts.keepBodies ? { ...hit, userData } : { ...hit, url, params, userData };
   }
 
+  /** An address as it is kept: user data in its query redacted (unless keepBodies), the test account scrubbed. */
+  pageAddress(url = this.page.url()) {
+    return this.scrub(this.opts.keepBodies ? url : redactUrl(url).url);
+  }
+
   /** A dataLayer entry with user data redacted, and userData: { fields, plain } when there was any. */
   redactEntry(entry) {
+    // The page address the push was made on is kept like every other one.
+    if (typeof entry.url === "string") entry = { ...entry, url: this.pageAddress(entry.url) };
     const found = redactPush(entry.value, undefined, hostOf(this.page.url()));
     if (!found.fields.length) return this.keepOut(entry);
     const userData = { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)] };
@@ -946,8 +961,8 @@ export class AuditSession {
   record(log, entry) {
     if (this[log].length >= LOG_LIMITS[log]) {
       // The note is added past the errors log's own limit, so it is there whichever log filled up.
-      if (!this.logFull) this.errors.push({ step: this.currentStep, message: `Recording limit reached (${LOG_LIMITS[log]} ${log === "errors" ? "page errors" : `${log} entries`}); later entries were dropped.` });
-      this.logFull = true;
+      if (!this.logsFull.has(log)) this.errors.push({ step: this.currentStep, message: `Recording limit reached (${LOG_LIMITS[log]} ${log === "errors" ? "page errors" : `${log} entries`}); later entries were dropped.` });
+      this.logsFull.add(log);
       return false;
     }
     this[log].push(entry);
@@ -1054,7 +1069,7 @@ export class AuditSession {
         await this.page.waitForTimeout(Math.min(wait, until - Date.now()));
       }
       // A click whose page starts loading only now (a link delayed for its tags) is waited for once more.
-      if (!this.leaving) break;
+      if (!this.leaving || round === 1) break;
       await this.page.waitForEvent("framenavigated", { predicate: (f) => f === this.page.mainFrame(), timeout: 5000 }).catch(() => {});
     }
   }
@@ -1075,7 +1090,7 @@ export class AuditSession {
         if (next > MAX_ELEMENTS) break;
         const sub = await frame.evaluate(snapshotInPage, { first: next, limit: MAX_ELEMENTS - next + 1, textLimit: 0, frameBox, offscreenLimit }).catch(() => null);
         if (!sub?.lines.length) continue;
-        lines.push(`(inside an embedded frame from ${new URL(sub.url).host})`, ...sub.lines);
+        lines.push(`(inside an embedded frame from ${hostOf(sub.url) ?? "the page itself"})`, ...sub.lines);
         for (let r = next; r < sub.next; r++) this.refFrames.set(r, frame);
         next = sub.next;
         more ||= sub.more;
@@ -1165,8 +1180,20 @@ export class AuditSession {
         const r = el.getBoundingClientRect();
         const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1);
         const y = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1);
-        const hit = document.elementFromPoint(x, y);
-        if (!hit || hit === el || el.contains(hit)) return null;
+        // A banner drawn in a shadow root (Usercentrics, Efilli) answers a point with its host, and contains() stops at
+        // the root, so both the element under a point and "is inside" are followed through shadow roots.
+        const deepHit = (px, py) => {
+          let h = document.elementFromPoint(px, py);
+          for (let inner = h?.shadowRoot?.elementFromPoint(px, py); inner && inner !== h; inner = h.shadowRoot?.elementFromPoint(px, py)) h = inner;
+          return h;
+        };
+        const up = (n) => n.parentElement ?? (n.getRootNode() instanceof ShadowRoot ? n.getRootNode().host : null);
+        const within = (n, ancestor) => {
+          for (let a = n; a; a = up(a)) if (a === ancestor) return true;
+          return false;
+        };
+        const hit = deepHit(x, y);
+        if (!hit || within(hit, el)) return null;
         // A part of the element nothing covers, to click there with real mouse events.
         let free = null;
         for (const fy of [0.5, 0.25, 0.75, 0.1, 0.9]) {
@@ -1174,15 +1201,16 @@ export class AuditSession {
             const px = r.left + r.width * fx;
             const py = r.top + r.height * fy;
             if (px < 0 || py < 0 || px >= window.innerWidth || py >= window.innerHeight) continue;
-            const h = document.elementFromPoint(px, py);
-            if (h && (h === el || el.contains(h))) { free = { x: r.width * fx, y: r.height * fy }; break; }
+            const h = deepHit(px, py);
+            if (h && within(h, el)) { free = { x: r.width * fx, y: r.height * fy }; break; }
           }
           if (free) break;
         }
         // Cut short: this text reaches the model outside the page view, in the action's error or note.
         const describe = (n) => `${n.tagName.toLowerCase()}${n.id ? `#${String(n.id).slice(0, 40)}` : ""}${n.getAttribute("role") ? ` role=${n.getAttribute("role").slice(0, 20)}` : ""} "${(n.innerText || "").replace(/\s+/g, " ").trim().slice(0, 60)}"`;
         const screen = window.innerWidth * window.innerHeight;
-        for (let n = hit; n && n !== document.body && n !== document.documentElement && !n.contains(el); n = n.parentElement) {
+        // Up from what covers it, stopping at the first thing that holds the element too: its own banner is not in its way.
+        for (let n = hit; n && n !== document.body && n !== document.documentElement && !within(el, n); n = up(n)) {
           const b = n.getBoundingClientRect();
           const modal = n.matches("dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]");
           // Cookie and consent banners block even when they cover only part of the screen.
@@ -1237,21 +1265,23 @@ export class AuditSession {
    */
   async observe() {
     await this.trackCookies();
-    if (!this.cmp) {
-      const cmp = await this.evaluateWithin(detectCmpInPage);
-      if (cmp) this.cmp = { ...cmp, step: this.currentStep };
-    }
-    const problem = await this.evaluateWithin(pageProblemInPage);
+    // Four reads of the same page that don't depend on each other, asked together: a page stuck in a script then costs
+    // one timeout, not four in a row.
+    const [cmp, problem, tagConsent, found] = await Promise.all([
+      this.cmp ? null : this.evaluateWithin(detectCmpInPage),
+      this.evaluateWithin(pageProblemInPage),
+      this.evaluateWithin(googleConsentStateInPage),
+      this.evaluateWithin(containersInPage),
+    ]);
+    if (cmp) this.cmp = { ...cmp, step: this.currentStep };
     if (problem) {
       const refused = this.refusedScripts.get(this.currentStep) ?? 0;
       this.steps[this.currentStep].pageProblem = { ...problem, ...(refused ? { refusedScripts: refused } : {}) };
     }
     // Kept on the step only when it changed, so the steps that hold one are where the Google tag's state moved.
-    const tagConsent = await this.evaluateWithin(googleConsentStateInPage);
     const before = this.steps.slice(0, this.currentStep).map((st) => st.tagConsent).filter(Boolean).at(-1);
     if (tagConsent && JSON.stringify(tagConsent) !== JSON.stringify(before)) this.steps[this.currentStep].tagConsent = tagConsent;
     // Which containers ran, and which the page only preloaded: a container can download and never run.
-    const found = await this.evaluateWithin(containersInPage);
     for (const id of (found?.registry ?? []).map((k) => String(k).toUpperCase()).filter(isContainerId)) {
       if (!this.containersRunning.has(id)) this.containersRunning.set(id, this.currentStep);
     }
@@ -1372,18 +1402,22 @@ export class AuditSession {
     const seen = new Set(this.cookieLog.map((c) => `${c.domain}|${c.name}`));
     const now = new Map();
     for (const c of all) {
-      const k = `${c.domain}|${c.name}`;
+      const listed = `${c.domain}|${c.name}`;
+      // A site can set one name on two paths with different values; they are two cookies, compared apart.
+      const k = `${listed}|${c.path}`;
       const hash = createHash("sha256").update(c.value).digest("base64").slice(0, 16);
-      now.set(k, hash);
-      if (!seen.has(k) && this.cookieLog.length < 500) this.cookieLog.push({ name: c.name, domain: c.domain, step: this.currentStep });
+      now.set(k, { name: c.name, domain: c.domain, hash });
+      if (!seen.has(listed) && this.cookieLog.length < 500) {
+        seen.add(listed);
+        this.cookieLog.push({ name: c.name, domain: c.domain, step: this.currentStep });
+      }
       const before = this.cookieHashes.get(k);
-      const change = before === undefined ? "added" : before !== hash ? "changed" : null;
+      const change = !before ? "added" : before.hash !== hash ? "changed" : null;
       if (change && this.cookieChanges.length < 2000) this.cookieChanges.push({ step: this.currentStep, name: c.name, domain: c.domain, change });
     }
-    for (const k of this.cookieHashes.keys()) {
+    for (const [k, c] of this.cookieHashes) {
       if (now.has(k) || this.cookieChanges.length >= 2000) continue;
-      const [domain, ...name] = k.split("|");
-      this.cookieChanges.push({ step: this.currentStep, name: name.join("|"), domain, change: "removed" });
+      this.cookieChanges.push({ step: this.currentStep, name: c.name, domain: c.domain, change: "removed" });
     }
     this.cookieHashes = now;
     const identity = identityOf(all, this.landing?.requested);

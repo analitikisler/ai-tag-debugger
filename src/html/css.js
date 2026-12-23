@@ -101,8 +101,8 @@ color-scheme:light dark;
 // ---------- end of tokens ----------
 
 // ---------- components: chips, badges, cards, tabs, filter bar, tables, scorecard ----------
-const COMPONENTS = `/* Direction D shared components. Written against CONTRACT.md "Generic behaviors"; no section ids here.
-   Colours only through tokens.css. Order: reset, type, chips, badges, cards, tabs, filter bar, tables,
+const COMPONENTS = `/* Direction D shared components. Generic behaviours only; no section ids here.
+   Colours only through the tokens above. Order: reset, type, chips, badges, cards, tabs, filter bar, tables,
    info grid, scorecard, print. */
 
 /* ---------- reset and type ---------- */
@@ -125,7 +125,7 @@ svg{flex:none}
 .ic{width:16px;height:16px;flex:none;vertical-align:-3px}
 .muted{color:var(--muted)}
 .xs{font-size:12.5px}
-.num,.tnum{font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 ::selection{background:var(--selection);color:var(--fg)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -266,7 +266,6 @@ html:not(.js) .filterbar{display:none}
 .tbl tbody tr:last-child>*{border-bottom:0}
 .tbl tbody tr:hover>*{background:var(--card-2)}
 .tbl .num{text-align:right;font-family:var(--font-mono);white-space:nowrap}
-.tbl .bad{color:var(--sev-broken-fg);font-weight:600}
 .tbl .dim{color:var(--muted)}
 
 /* ---------- info grid (Summary option cards) ----------
@@ -294,9 +293,9 @@ html:not(.js) .filterbar{display:none}
      <ul class="sc-costs"><li class="sev-broken"><span class="pts">−60</span>…</li></ul>
      <div class="sc-chips chips">…chip-sev lg…</div>
    </div> */
-.band-fail{--band:var(--score-fail);--band-fg:var(--score-fail-fg);--band-bg:var(--score-fail-bg)}
-.band-mid{--band:var(--score-mid);--band-fg:var(--score-mid-fg);--band-bg:var(--score-mid-bg)}
-.band-pass{--band:var(--score-pass);--band-fg:var(--score-pass-fg);--band-bg:var(--score-pass-bg)}
+.band-fail{--band:var(--score-fail);--band-fg:var(--score-fail-fg)}
+.band-mid{--band:var(--score-mid);--band-fg:var(--score-mid-fg)}
+.band-pass{--band:var(--score-pass);--band-fg:var(--score-pass-fg)}
 .scorecard{display:grid;grid-template-columns:120px minmax(0,1fr);grid-template-areas:"ring verdict" "ring head" "ring costs" "chips chips";column-gap:var(--s6);align-items:start;padding:var(--s5) var(--s6);background:var(--card);border:1px solid var(--border);border-top:3px solid var(--band);border-radius:var(--r-md)}
 .sc-ring{grid-area:ring;position:relative;width:120px;height:120px;display:grid;place-items:center;align-self:center}
 .sc-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
@@ -350,13 +349,13 @@ html:not(.js) .filterbar{display:none}
 
 // ---------- shell: top bar, rail, layout, 390 px, no-JS and print ----------
 const SHELL = `/* Page shell: skip link, top bar, rail (expanded 200 px, collapsed 48 px, strip under 720 px), main, section switching,
-   expand/collapse row, reveal flash, footer, no-JS and print. Driven by js/shell.js through html.js, html[data-rail],
-   body[data-state] and the hidden attribute. */
+   expand/collapse row, reveal flash, footer, no-JS and print. Driven by the shell part of script.js through html.js,
+   html[data-rail] and the hidden attribute. */
 
 /* JS hides with the hidden attribute; a section rule that sets display must not bring a hidden row back on screen. */
 @media screen{[hidden]{display:none!important}}
 
-/* shell-level helpers (C had them; components.css does not) */
+/* shell-level helpers (not part of the shared components) */
 .js-only{display:none!important}
 html.js .js-only{display:inline-flex!important}
 html.js .sec-tools.js-only{display:flex!important}
@@ -367,8 +366,6 @@ html[data-theme="dark"] .logo .l-light{display:none}
 html[data-theme="dark"] .logo .l-dark{display:inline}
 @media (prefers-color-scheme:dark){html:not([data-theme="light"]) .logo .l-light{display:none}html:not([data-theme="light"]) .logo .l-dark{display:inline}}
 .eyebrow{font:500 12px/1.4 var(--font-sans);color:var(--muted)}
-.mock-note{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s2) var(--s3);margin:var(--s3) 0 var(--s4);border:1px dashed var(--sev-info);border-radius:var(--r-sm);color:var(--sev-info-fg);font-size:12.5px}
-.mock-note .ic{margin-top:2px}
 
 .skip{position:absolute;left:var(--s4);top:-48px;z-index:50;padding:var(--s2) var(--s3);background:var(--card);border:1px solid var(--border);border-radius:var(--r-ctl);color:var(--fg)}
 .skip:focus{top:var(--s2)}
@@ -385,14 +382,11 @@ html[data-theme="dark"] .logo .l-dark{display:inline}
 .top-verdict .sc-l{color:var(--muted)}
 .top-verdict:hover{text-decoration:none;background:var(--card-2)}
 .top-verdict .sc{font-weight:500;color:var(--muted)}
-.v-fail{--v:var(--score-fail);--v-fg:var(--score-fail-fg);--v-bg:var(--score-fail-bg)}
-.v-mid{--v:var(--score-mid);--v-fg:var(--score-mid-fg);--v-bg:var(--score-mid-bg)}
-.v-pass{--v:var(--score-pass);--v-fg:var(--score-pass-fg);--v-bg:var(--score-pass-bg)}
+.v-fail{--v:var(--score-fail);--v-fg:var(--score-fail-fg)}
+.v-mid{--v:var(--score-mid);--v-fg:var(--score-mid-fg)}
+.v-pass{--v:var(--score-pass);--v-fg:var(--score-pass-fg)}
 .top-end{margin-left:auto;display:flex;align-items:center;gap:var(--s2)}
 .byline{display:inline-flex;align-items:center;gap:var(--s2);font-size:12px;color:var(--muted);margin-right:var(--s2)}
-.mock-switch{align-items:center;gap:.3em;height:28px;padding:0 10px;border:1px dashed var(--border-strong);border-radius:var(--r-ctl);background:none;color:var(--muted);font:500 12px var(--font-sans);cursor:pointer}
-.mock-switch:hover{color:var(--fg);border-color:var(--muted)}
-.mock-switch[aria-pressed=true]{border-color:var(--sev-info);color:var(--sev-info-fg);background:var(--sev-info-bg)}
 .icon-btn{align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--muted);cursor:pointer}
 .icon-btn:hover{background:var(--card-2);color:var(--fg)}
 
@@ -406,7 +400,6 @@ html.rail-anim .rail{transition:width var(--t-base) var(--ease)}
 .r-toggle{width:40px;border:0;background:none;color:var(--muted);cursor:pointer}
 .r-toggle .ic{transform:rotate(180deg);transition:transform var(--t-base) var(--ease)}
 .r-toggle:hover,.rail a[href]:hover{background:var(--card-2);text-decoration:none}
-.rail a[aria-disabled]{color:var(--muted);opacity:.6}
 .rail a[aria-current]{background:var(--accent-bg);color:var(--accent-fg);font-weight:600;box-shadow:inset 2px 0 var(--accent)}
 .rail .ic{width:18px;height:18px}
 .r-l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;transition:opacity var(--t-fast) var(--ease)}
@@ -440,8 +433,6 @@ main:focus{outline:none}
 .sec>h2:focus{outline:none}
 main [id]{scroll-margin-top:calc(var(--top) + var(--s3))}
 html:not(.js) main>.sec+.sec{margin-top:var(--s7);padding-top:var(--s5);border-top:1px solid var(--border)}
-/* The failed run is a mockup-only state reached through the top-bar switch, so without JS it stays out of the page. */
-html:not(.js) main>.sec[id^="failed-"]{display:none}
 /* expand / collapse all, top right of the section, level with its h2 */
 .sec-tools{position:absolute;top:-4px;right:0;gap:var(--s1)}
 .sec-tools .btn{height:26px;padding:0 8px;font-size:12px;color:var(--muted)}
@@ -461,7 +452,6 @@ html:not(.js) main>.sec[id^="failed-"]{display:none}
   .top{gap:var(--s2);padding:0 var(--s3)}
   .top .l-lockup,.top-site .eyebrow,.top-date,.byline{display:none}
   .top .l-mark{display:block}
-  .mock-switch .m-pre{display:none}
   .shell{display:block}
   .rail{top:var(--top);width:auto;height:auto;padding:0;border-right:0;border-bottom:1px solid var(--border);overflow:visible}
   .r-head{display:none}
@@ -480,13 +470,12 @@ html:not(.js) main>.sec[id^="failed-"]{display:none}
 /* ---------- print: the no-JS layout, sections stacked one per page ---------- */
 @media print{
   :root{--top:0px}
-  .top,.rail,.skip,.sec-tools,.mock-note,.fb-clear,html.js .js-only,html.js .sec-tools.js-only{display:none!important}
+  .top,.rail,.skip,.sec-tools,.fb-clear,html.js .js-only,html.js .sec-tools.js-only{display:none!important}
   .shell{display:block}
   main{padding:0}
   main>.sec[hidden],[data-select-pane][hidden],[data-inspector][hidden],[data-filter-group][hidden],[data-text][hidden]{display:block!important}
   li[data-text][hidden]{display:list-item!important}
   tr[data-text][hidden]{display:table-row!important}
-  main>.sec[id^="failed-"]{display:none!important}
   main>.sec+.sec{break-before:page}
   .flash{outline:0!important;animation:none}
 }`;
@@ -496,6 +485,7 @@ html:not(.js) main>.sec[id^="failed-"]{display:none}
 const PRODUCT = `.plate{fill:var(--card);stroke:var(--border);stroke-width:1}
 .plat-fb{display:inline-grid;place-items:center;border-radius:var(--r-sm);background:var(--well);color:var(--muted);font:500 10px var(--font-mono);flex:none}
 .plat-fb.s12{width:12px;height:12px;font-size:8px}
+.plat-fb.s13{width:13px;height:13px;font-size:8px}
 .plat-fb.s14{width:14px;height:14px;font-size:9px}
 .plat-fb.s16{width:16px;height:16px}
 .plat-fb.s18{width:18px;height:18px;font-size:10px}
@@ -505,7 +495,7 @@ const PRODUCT = `.plate{fill:var(--card);stroke:var(--border);stroke-width:1}
 
 // ---------- summary: #summary ----------
 const SUMMARY = `/* Summary (SPEC §2): scorecard with status chips, then six "about this run" cards.
-   Scoped by .sm, the class on both #summary and #failed-summary; components.css supplies .scorecard, .chip, .grid>.info. */
+   Scoped by .sm, the class on #summary; the shared components supply .scorecard, .chip, .grid>.info. */
 .sm>.scorecard{margin-top:var(--s4)}
 .sm>.sm-about{margin-top:var(--s5)}
 
@@ -612,7 +602,7 @@ const SUMMARY = `/* Summary (SPEC §2): scorecard with status chips, then six "a
 
 // ---------- findings: #findings ----------
 const FINDINGS = `/* Findings (Direction D). Everything is scoped under .fnd so no rule leaks into another section.
-   Generic pieces (.card, .tabs, .chip, .filterbar, .badge, .n) come from components.css; this file only tunes them. */
+   Generic pieces (.card, .tabs, .chip, .filterbar, .badge, .n) come from the shared components; this part only tunes them. */
 
 /* ---------- filter bar: one line at 1280, a "Filters (n)" fold under 720 ---------- */
 .fnd .filterbar{position:relative;margin-top:var(--s2);gap:8px 10px;padding:8px 12px;counter-reset:fc}
@@ -680,7 +670,7 @@ const FINDINGS = `/* Findings (Direction D). Everything is scoped under .fnd so 
 .fnd details.group>summary:focus-visible{outline-offset:2px;border-radius:var(--r-sm)}
 .fnd .chip.lg b{font-weight:600}
 .fnd .g-rows>.card+.card{margin-top:6px}
-.fnd [hidden]{display:none!important}
+.fnd .fnd-empty[hidden]{display:none!important}
 
 /* ---------- the collapsed row: badge · title · owner · platform · where, in aligned columns ---------- */
 .fnd details.card>summary,.fnd .card.line{display:grid;grid-template-columns:92px minmax(0,1fr) 112px 150px 132px;align-items:center;column-gap:var(--s3);row-gap:6px;flex-wrap:nowrap;min-height:44px;padding:8px 40px 8px var(--s3)}
@@ -696,7 +686,6 @@ const FINDINGS = `/* Findings (Direction D). Everything is scoped under .fnd so 
 .fnd .card.line .f-t{grid-column:2 / 4}
 .fnd .card.line .c-owner{display:none}
 .fnd .c-owner,.fnd .c-plat,.fnd .c-where{display:flex;gap:4px;align-items:center;min-width:0}
-.fnd .card.line .c-owner{display:none}
 .fnd .run-multi svg:first-child{margin-left:0}
 .fnd .run-multi .vp-desktop{color:var(--vp-desktop-fg)}
 .fnd .run-multi .vp-mobile{color:var(--vp-mobile-fg)}
@@ -738,8 +727,7 @@ const FINDINGS = `/* Findings (Direction D). Everything is scoped under .fnd so 
 .fnd-raw[open]>summary::before{transform:rotate(45deg)}
 .fnd-raw pre{margin-top:var(--s2);max-height:240px;overflow:auto}
 .fnd-fix{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13.5px}
-.fnd-snip{margin-top:var(--s3);padding:var(--s3);overflow-x:auto;white-space:pre}
-.fnd-snip code,.fnd pre code{background:none;padding:0;font-size:12px;overflow-wrap:normal}
+.fnd pre code{background:none;padding:0;font-size:12px;overflow-wrap:normal}
 .fnd-where{list-style:none;display:grid;gap:6px}
 .fnd-where li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:13px}
 .fnd-step{min-width:0}
@@ -792,7 +780,7 @@ a.chip.chip-sev:hover{text-decoration:none}
 
 // ---------- journeys: #journeys ----------
 const JOURNEYS = `/* Journeys (Direction D): journey tabs + viewport switch, step timeline, step pane with Hits / Data Layer / Requests tabs.
-   Section-scoped; generic .tabs/.card/.chip come from components.css. No max-width anywhere: the pane takes what is left. */
+   Section-scoped; generic .tabs/.card/.chip come from the shared components. No max-width anywhere: the pane takes what is left. */
 #journeys{min-width:0}
 
 /* ---------- picker: journey tabs, viewport switch on the same line (right) ---------- */
@@ -969,7 +957,7 @@ html:not(.js) #journeys .jr-steps{display:none}
 #journeys .chip .plat>svg{width:13px;height:13px}
 #journeys .q{position:relative;display:inline-grid;place-items:center;width:15px;height:15px;margin-left:5px;border:1px solid var(--muted);border-radius:var(--r-sm);font:500 10px var(--font-sans);color:var(--muted);cursor:help;vertical-align:1px}
 #journeys .q:hover{border-color:var(--accent);color:var(--accent-fg)}
-#journeys .q:hover::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);z-index:5;width:260px;padding:8px 10px;background:var(--fg);color:var(--page);font:400 12px/1.45 var(--font-sans);border-radius:var(--r-ctl);box-shadow:var(--shadow-overlay);white-space:normal;text-align:left}
+#journeys .q:hover>.sr{position:absolute;left:0;top:calc(100% + 6px);z-index:5;width:260px;height:auto;overflow:visible;clip:auto;padding:8px 10px;background:var(--fg);color:var(--page);font:400 12px/1.45 var(--font-sans);border-radius:var(--r-ctl);box-shadow:var(--shadow-overlay);white-space:normal;text-align:left}
 #journeys .jr-kvt .pk{font-family:var(--font-mono)}
 #journeys .jr-kvt tr.pr td{font-family:var(--font-sans)}
 #journeys .jr-batch{margin-bottom:6px}
@@ -1036,7 +1024,7 @@ html:not(.js) #journeys .jr-steps{display:none}
 
 // ---------- consent: #consent ----------
 const CONSENT = `/* Consent: platform status lines, then the Consent Mode and Scenarios cards. Colours only through tokens;
-   denied/granted/none come from .chip-consent in components.css (denied is the crimson red token, never amber). */
+   denied/granted/none come from .chip-consent in the shared components (denied is the crimson red token, never amber). */
 #consent .cs-list{list-style:none;margin:var(--s3) 0 var(--s2);padding:0;display:grid;gap:var(--s2)}
 #consent .cs-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);min-height:48px;padding:8px var(--s4);margin:0}
 #consent .cs-cells{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--s4);min-width:0}
@@ -1075,7 +1063,7 @@ const CONSENT = `/* Consent: platform status lines, then the Consent Mode and Sc
 @media print{
 #consent .cs-row{break-inside:avoid}
 }
-/* journeys.css still has a bare .t (mono time); keep the card title independent of it */
+/* the journeys rules have a bare .t (mono time); keep the card title independent of it */
 #consent details.card>summary>.t{font:600 14px/1.4 var(--font-sans);color:var(--fg);margin-left:0;white-space:normal}
 #consent .cs-tbl{min-width:560px}
 #consent .cs-tbl td,#consent .cs-tbl th{white-space:nowrap}`;
@@ -1083,7 +1071,7 @@ const CONSENT = `/* Consent: platform status lines, then the Consent Mode and Sc
 
 // ---------- scope: #coverage, #inventory and #run ----------
 const SCOPE = `/* Scope (Coverage, Inventory, Run). Selectors are scoped by section id; colours only through tokens. */
-/* journeys.css still has a bare .t (mono time); keep the card titles independent of it */
+/* the journeys rules have a bare .t (mono time); keep the card titles independent of it */
 #coverage details.card>summary>.t,#inventory details.card>summary>.t,#run details.card>summary>.t{font:600 14px/1.4 var(--font-sans);color:var(--fg);margin-left:0;white-space:normal}
 #coverage .card+.card,#run .card{margin-top:var(--s2)}
 

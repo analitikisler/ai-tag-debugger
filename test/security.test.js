@@ -8,9 +8,10 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { execFileSync } from "node:child_process";
+import { connect as netConnect } from "node:net";
 import { chromium } from "playwright";
 import { AuditSession, browserEnv, capHit, DISABLED_FEATURES, ENTRY_LIMITS, launchChromium, resetSandboxCheck } from "../src/browser.js";
-import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError } from "../src/guard.js";
+import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError, privateHostChecker } from "../src/guard.js";
 import { shareableConfig, writeReports } from "../src/audit.js";
 import { sendSmtp } from "../src/notify.js";
 import { renderPlanHtml } from "../src/plan-html.js";
@@ -59,6 +60,9 @@ test("private, loopback, link-local and mapped addresses are recognized", async 
   for (const ip of ["::ffff:0:7f00:1", "::ffff:0:169.254.169.254", "fec0::1", "feff::1"]) assert.ok(isPrivateAddress(ip), ip);
   assert.ok(!isPrivateAddress("::ffff:0:808:808"));
   for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111", "64:ff9b::808:808", "2002:808:808::1"]) assert.ok(!isPrivateAddress(ip), ip);
+  // Of 192.0.x.x only the two reserved blocks are refused; the rest are public hosts (192.0.78.x serves WordPress.com sites).
+  for (const ip of ["192.0.0.5", "192.0.2.10", "198.51.100.7", "203.0.113.9"]) assert.ok(isPrivateAddress(ip), ip);
+  for (const ip of ["192.0.78.9", "192.0.66.2"]) assert.ok(!isPrivateAddress(ip), ip);
   assert.match(await navigationError("file:///etc/passwd"), /Only http and https/);
   assert.match(await navigationError("http://localhost/", { isPrivate: async () => true }), /private network address/);
 });
@@ -160,8 +164,22 @@ test("the HTTP server rejects short tokens, big bodies and wrong secrets, and se
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     assert.equal((await fetch(`${base}/mcp/wrong-secret-of-same-size`, { method: "POST", body: "{}" })).status, 404);
-    const big = await fetch(`${base}/mcp/${token}`, { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(1024 * 1024 + 10) }).catch(() => null);
-    assert.ok(!big || big.status === 413);
+    // Too big a body is answered 413 and the connection dropped; a client still sending may only see the drop.
+    const big = await new Promise((resolve) => {
+      const req = httpRequest(`${base}/mcp/${token}`, { method: "POST", headers: { "content-type": "application/json" } }, (res) => resolve(res.statusCode));
+      req.on("error", (err) => resolve(err.code));
+      req.end("x".repeat(1024 * 1024 + 10));
+    });
+    assert.ok([413, "ECONNRESET", "EPIPE"].includes(big), String(big));
+    // A request target that is no URL is answered 404 like any other wrong path; it used to end the process.
+    const malformed = await new Promise((resolve, reject) => {
+      const socket = netConnect(server.address().port, "127.0.0.1", () => socket.write("GET //[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+      let answer = "";
+      socket.on("data", (d) => { answer += d; });
+      socket.on("end", () => resolve(answer));
+      socket.on("error", reject);
+    });
+    assert.match(malformed, /^HTTP\/1\.1 404 /);
     assert.equal((await fetch(`${base}/mcp/${token}/reports/none/report.html`)).status, 404);
     const report = await fetch(`${base}/mcp/${token}/reports/audit1/report.html`);
     assert.equal(report.status, 200);
@@ -569,4 +587,46 @@ test("a host of dots is not a folder name, the plan page has a content security 
   const back = (await readPlanSheet(eventsFile, { site: plan.site })).plan.events[0];
   assert.equal(back.description, "=cmd|x");
   assert.deepEqual(back.parameters.value, { description: "-5 or more", example: "+90 555 0100" });
+});
+
+test("a tab the page opens is held to the site, and the page address kept with hits and pushes is redacted", async () => {
+  let elsewhere = 0;
+  const other = createServer((req, res) => {
+    elsewhere += 1;
+    res.writeHead(200, { "content-type": "text/html" }).end("<p>elsewhere</p>");
+  });
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  const page = `<!doctype html><a target="_blank" href="http://localhost:${other.address().port}/x">Partner site</a><script>
+    window.dataLayer = window.dataLayer || []; dataLayer.push({ event: "thanks" });
+    new Image().src = "https://www.facebook.com/tr/?id=1&ev=Lead";
+  </script>`;
+  const site = createServer((req, res) => res.writeHead(200, { "content-type": "text/html" }).end(page));
+  await new Promise((r) => site.listen(0, "127.0.0.1", r));
+  const session = new AuditSession({ viewport: "desktop", site: `http://127.0.0.1:${site.address().port}/`, login: null });
+  try {
+    await session.start();
+    await session.act({ action: "goto", url: `http://127.0.0.1:${site.address().port}/thanks?email=jane.doe%40gmail.com`, reason: "Open the thanks page" });
+    const lead = session.hits.find((h) => h.name === "Lead");
+    const push = session.dataLayerLog.find((e) => e.value?.event === "thanks");
+    assert.ok(lead && push);
+    for (const address of [lead.pageUrl, push.url]) {
+      assert.ok(!address.includes("jane.doe"), address);
+      assert.match(address, /redacted/);
+    }
+    // localhost is another host than 127.0.0.1, so it is outside the audited site: the new tab may not load it.
+    await session.act({ action: "click", text: "Partner site", reason: "Follow the partner link" });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(elsewhere, 0);
+    assert.ok(session.context.pages().every((p) => !p.url().startsWith("http://localhost")));
+  } finally {
+    await session.close();
+    site.close();
+    other.close();
+  }
+});
+
+test("localhost with a trailing dot is still localhost, and a bad site address is reported as such", async () => {
+  assert.equal(await privateHostChecker()("localhost."), true);
+  assert.throws(() => hostScope("http://exa mple"), /is not a valid site address/);
+  assert.throws(() => hostScope("https://example.com", ["bad host"]), /in allowed_hosts is not a valid host/);
 });

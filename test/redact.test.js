@@ -183,3 +183,39 @@ test("the site's own email addresses, like a mailto link GTM reports on a click,
   hit.params = { customer: "staff@analitikisler.com", page_location: "https://analitikisler.com/" };
   assert.ok(checkRun({ events: [] }, run).some((f) => f.check === "pii"), "an own-domain address outside a link still counts");
 });
+
+test("user data inside a JSON parameter and in CRLF-joined body lines is redacted", () => {
+  const hash = "a".repeat(64);
+  const pinterest = redactUrl(`https://ct.pinterest.com/v3/?event=checkout&pd=${encodeURIComponent(JSON.stringify({ em: hash }))}&ed=${encodeURIComponent('{"value":10}')}`);
+  assert.deepEqual(pinterest.fields, ["pd.em"]);
+  assert.ok(!pinterest.url.includes(hash));
+  // A JSON parameter with no user data comes back exactly as sent.
+  assert.ok(pinterest.url.includes(`ed=${encodeURIComponent('{"value":10}')}`));
+  const body = redactBody("en=purchase&em=jane%40gmail.com&cu=EUR\r\nen=scroll");
+  assert.ok(!body.text.includes("jane"));
+  assert.match(body.text, /&cu=EUR\r\nen=scroll$/);
+});
+
+test("user data in a multipart form body is redacted field by field", () => {
+  const part = (name, value) => `------b\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const body = redactBody(`${part("ev", "Purchase")}${part("ud[em]", "a".repeat(64))}${part("cd[contact]", "jane@gmail.com")}------b--\r\n`);
+  assert.deepEqual(body.fields, ["ud[em]", "cd[contact]"]);
+  assert.ok(!body.text.includes("a".repeat(64)) && !body.text.includes("jane@"));
+  // A multipart body is kept as form-encoded text, which every reader of a saved body already understands.
+  assert.equal(new URLSearchParams(body.text).get("ev"), "Purchase");
+});
+
+test("JSON cut at the size limit still loses emails in arrays and everything under a user data object", () => {
+  const cut = '{"event":"x","emails":["me@x.com","other@y.co"],"user_data":{"sha256_first_name":"abc","zip":"34000"},"properties":{"value":10,"note":"unfinished';
+  const body = redactBody(cut);
+  assert.deepEqual(body.fields, ["user_data.sha256_first_name", "user_data.zip", "(value)", "(value)"]);
+  for (const kept of ["me@x.com", "other@y.co", '"abc"', "34000"]) assert.ok(!body.text.includes(kept), kept);
+  assert.match(body.text, /"value":10/);
+});
+
+test("a GA4 event parameter named like page data is redacted but not reported as plain user data", () => {
+  const found = { fields: [], plain: [] };
+  const out = redactParams({ "ep.country": "TR", "ep.email": "jane@gmail.com" }, found);
+  assert.match(out["ep.country"], /^\[redacted/);
+  assert.deepEqual(found, { fields: ["ep.country", "ep.email"], plain: ["ep.email"] });
+});

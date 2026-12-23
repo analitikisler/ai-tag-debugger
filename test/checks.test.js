@@ -220,3 +220,22 @@ test("the server-side finding names the ai tagging server when its responses say
   assert.match(side([{ url: hit.url, serverSoftware: "ai-tagging-server" }]), /ai tagging server/);
   assert.doesNotMatch(side([{ url: hit.url }]), /ai tagging server/);
 });
+
+test("one event to two accounts is not a duplicate, and events sharing an event ID are not listed as clean", () => {
+  const twoProperties = checkRun({ events: [] }, run({ hits: [hit("ga4", "page_view", 1, {}, { id: "G-AAA" }), hit("ga4", "page_view", 1, {}, { id: "G-BBB" })] }));
+  assert.deepEqual(twoProperties.filter((f) => f.check === "duplicate"), []);
+  const sameProperty = checkRun({ events: [] }, run({ hits: [hit("ga4", "page_view", 1, {}, { id: "G-AAA" }), hit("ga4", "page_view", 1, {}, { id: "G-AAA" })] }));
+  assert.equal(sameProperty.filter((f) => f.check === "duplicate").length, 1);
+
+  const metaPlan = { events: [{ platform: "meta", name: "AddToCart" }, { platform: "meta", name: "Purchase" }] };
+  const reused = checkRun(metaPlan, run({ hits: [hit("meta", "AddToCart", 3, {}, { eventId: "e1" }), hit("meta", "Purchase", 4, {}, { eventId: "e1" })] }));
+  assert.equal(reused.filter((f) => f.check === "event_id_reused").length, 1);
+  assert.deepEqual(reused.filter((f) => f.check === "matches_plan"), []);
+});
+
+test("an image file name with an @ in it is not an email address", () => {
+  const withImage = checkRun({ events: [] }, run({ hits: [hit("ga4", "view_item", 3, { image: "https://cdn.shop.com/img/logo@2x.png" })] }));
+  assert.deepEqual(withImage.filter((f) => f.check === "pii"), []);
+  const withEmail = checkRun({ events: [] }, run({ hits: [hit("ga4", "view_item", 3, { contact: "jane.doe@gmail.com" })] }));
+  assert.equal(withEmail.filter((f) => f.check === "pii").length, 1);
+});

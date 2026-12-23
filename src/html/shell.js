@@ -1,12 +1,12 @@
-// The new HTML report: the head, the top bar, the rail, the seven sections and the footer around them. Each section
+// The HTML report: the head, the top bar, the rail, the seven sections and the footer around them. Each section
 // module (summary.js, findings.js, journeys.js, consent.js, scope.js) renders from the one context built here, so the
-// numbers on the rail, the top bar and the sections come from the same rows. src/report.js still exports the 0.17
+// numbers on the rail, the top bar and the sections come from the same rows. src/report.js re-exports renderHtml.
 import { messages } from "../i18n.js";
 import { summarize } from "../checks.js";
 import { computeMetrics } from "../metrics.js";
 import { LOGOS } from "../brand.js";
 import { VERSION, attachExplanations, escapeHtml, verdictHeadline } from "../report-shared.js";
-import { cardIds, logo, passedRows, sprite, use } from "./lib.js";
+import { cardIds, logo, passedRows, sprite, use, VERDICT_SEV } from "./lib.js";
 import { CSS, brandCss } from "./css.js";
 import { SCRIPT, scriptCspSource } from "./script.js";
 import * as summary from "./summary.js";
@@ -18,7 +18,6 @@ import * as scope from "./scope.js";
 /** The rail's entries in order (1–7 on the keyboard) and their sprite icons. */
 export const SECTIONS = ["summary", "findings", "journeys", "consent", "coverage", "inventory", "run"];
 const RAIL_ICONS = { summary: "ui-gtm", findings: "ui-cause", journeys: "ui-journeys", consent: "ui-consent", coverage: "ui-events", inventory: "ui-vendors", run: "ui-clock" };
-const VERDICT_SEV = { fail: "broken", attention: "warning", pass: "ok" };
 const PROBLEM_RANK = { broken: 0, risk: 1, warning: 2 };
 const CONSENT_CHECKS = new Set(["before_consent", "after_reject", "consent_default_missing"]);
 const ATD_REPO = "https://github.com/analitikisler/ai-tag-debugger";
@@ -51,7 +50,7 @@ function tallyOf(rows, runs, metrics, findings) {
 }
 
 /**
- * @typedef {object} Ctx  What every section's render(ctx) receives. CONTRACT-IMPL.md describes each field.
+ * @typedef {object} Ctx  What every section's render(ctx) receives.
  * @property {object} m  messages(lang)
  * @property {string} lang
  * @property {string} title

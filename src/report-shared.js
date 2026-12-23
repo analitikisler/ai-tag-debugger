@@ -72,11 +72,14 @@ function mdScope(m, runs, lead) {
 function mdHeadline(m, runs, rows, metrics) {
   const v = metrics.verdict;
   const lead = mdLead(rows, metrics);
+  // A problem with no event of its own is named by its platform or by what its check is about, else by the check's id.
   const subject = lead && !lead.event && lead.platform ? m.ui.md.platformSubject[lead.check] : null;
-  const what = lead ? (lead.event ? m.ui.md.tracking(String(lead.event)) : subject ? subject(platformLabel(lead.platform)) : m.ui.md.setup(String(lead.check).replace(/_/g, " "))) : "";
+  const what = lead ? (lead.event ? m.ui.md.tracking(String(lead.event)) : subject ? subject(platformLabel(lead.platform)) : m.ui.md.topic[lead.check] ?? m.ui.md.setup(String(lead.check).replace(/_/g, " "))) : "";
   const scope = mdScope(m, runs, lead);
   const incomplete = runs.find((r) => !r.completed);
-  const ctx = { key: v.headline, what, scope, journey: incomplete ? String(incomplete.journeyId) : "", events: metrics.coverage?.checkable ?? 0, fired: metrics.coverage?.counts.implemented ?? 0, journeys: runs.length, counts: v.counts, lead };
+  // Without the runs (a headline built from findings alone), the finding itself names the journey.
+  const journey = String(incomplete?.journeyId ?? rows.find((f) => f.check === "journey_incomplete")?.where?.[0]?.journey ?? "");
+  const ctx = { key: v.headline, what, scope, journey, events: metrics.coverage?.checkable ?? 0, fired: metrics.coverage?.counts.implemented ?? 0, journeys: runs.length, counts: v.counts, lead };
   const fallback = m.ui.md.headline[v.headline] ?? m.ui.md.headline.attention_nothing_tested;
   if (v.headline === "fail_incomplete") return fallback(ctx.journey);
   if (v.headline === "pass") return fallback(ctx.events, ctx.journeys, ctx.fired);
@@ -111,14 +114,21 @@ const coverageLines = (m, pc) => [
 const pcSort = (pc) => [...pc.events].sort((a, b) => BUCKET_ORDER.indexOf(a.bucket) - BUCKET_ORDER.indexOf(b.bucket) || platformRank(a.platform) - platformRank(b.platform));
 const BUCKET_ORDER = ["missing", "missing_params", "wrong_values", "implemented", "unplanned", "not_checked"];
 
-const planChangeItems = (pc) => [
+// A capture saved before 0.22.9 holds the English words themselves in `what`; they are shown as saved.
+const planChangeItems = (pc, m) => [
   ...pc.added.map((c) => `+ ${changeLabel(c)}`),
   ...pc.removed.map((c) => `− ${changeLabel(c)}`),
-  ...pc.changed.map((c) => `~ ${changeLabel(c)}: ${c.what.join(", ")}`),
+  ...pc.changed.map((c) => `~ ${changeLabel(c)}: ${c.what.map((w) => m.ui.planChangeWhat[w] ?? w).join(", ")}`),
 ];
 
+/**
+ * Text from the audited page or the model as Markdown text: one line, no raw HTML, and none of the characters that
+ * would end a table cell or start a link. Shared by report.md and the consent matrix the MCP server returns.
+ */
+const mdText = (v) => String(v ?? "").replace(/\s*\r?\n\s*/g, " ").replace(/\\/g, "\\\\").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[|[\]]/g, "\\$&");
+
 export {
-  SEVERITIES, summaryParts, fixSteps, attachExplanations, SEVERITY_RANK, SEVERITY_ORDER_MD, seconds, isConsentEntry, routeList,
+  mdText, SEVERITIES, summaryParts, fixSteps, attachExplanations, SEVERITY_RANK, SEVERITY_ORDER_MD, seconds, isConsentEntry, routeList,
   isProblem, placeKey, uniqPlaces, mdHeadline, PLATFORM_ORDER, platformRank, safeKey, sortPlatforms, changeLabel,
   coverageLines, pcSort, BUCKET_ORDER, planChangeItems,
 };
