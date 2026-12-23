@@ -48,6 +48,32 @@ test("parses Meta Pixel, Google Ads and TikTok hits", () => {
   assert.deepEqual([tt.platform, tt.name, tt.params.value], ["tiktok", "CompletePayment", "5"]);
 });
 
+const multipart = (fields) => `${Object.entries(fields).map(([k, v]) => `------WebKitFormBoundaryX1\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`).join("")}------WebKitFormBoundaryX1--\r\n`;
+
+test("reads a Meta event whose parameters are in the POST body, as the pixel sends long ones", () => {
+  const fields = { id: "1", ev: "Purchase", "cd[value]": "10", "cd[currency]": "EUR", "cd[order_id]": "123", eid: "e9", "ud[em]": "abc" };
+  for (const body of [new URLSearchParams(fields).toString(), multipart(fields)]) {
+    const [hit] = parseTrackingRequest("https://www.facebook.com/tr/", body);
+    assert.deepEqual([hit.name, hit.id, hit.eventId], ["Purchase", "1", "e9"]);
+    assert.deepEqual(hit.params, { value: "10", currency: "EUR", order_id: "123", event_id: "e9" });
+    assert.deepEqual(hit.userFields, { "ud[em]": "abc" });
+  }
+});
+
+test("reads a Pinterest event sent wholly or partly in the POST body, with number values", () => {
+  const ed = JSON.stringify({ value: 19.9, order_id: 12345 });
+  const whole = { event: "checkout", tid: "2612", ed };
+  for (const [url, body] of [
+    ["https://ct.pinterest.com/v3/", new URLSearchParams(whole).toString()],
+    ["https://ct.pinterest.com/v3/", multipart(whole)],
+    ["https://ct.pinterest.com/v3/?event=checkout&tid=2612", new URLSearchParams({ ed }).toString()],
+  ]) {
+    const [hit] = parseTrackingRequest(url, body);
+    assert.deepEqual([hit.name, hit.id, hit.params], ["checkout", "2612", { value: "19.9", order_id: "12345" }]);
+  }
+  assert.equal(parseTrackingRequest("https://ct.pinterest.com/v3/", null), null);
+});
+
 test("ignores unrelated requests", () => {
   assert.equal(parseTrackingRequest("https://example.com/app.js", null), null);
   assert.equal(parseTrackingRequest("data:text/plain,hi", null), null);

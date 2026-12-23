@@ -6,7 +6,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, devices } from "playwright";
 import { parseTrackingRequest, isCollectionEndpoint, providerOf, vendorOf, resolveProviders, PROVIDERS } from "./parsers.js";
-import { redactBody, redactParams, redactPush, redactUrl, siteOf } from "./redact.js";
+import { formText, redactBody, redactParams, redactPush, redactUrl, siteOf } from "./redact.js";
 import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError, privateHostChecker } from "./guard.js";
 import { startEgressProxy } from "./egress.js";
 import { campaignParamsIn } from "./campaign.js";
@@ -288,10 +288,12 @@ const MAX_ELEMENTS = 250;
 
 const MAX_BODY = 32 * 1024;
 export const MAX_TOTAL_BODIES = 2 * 1024 * 1024;
-/** A tracking request's POST body (GA4 batches, TikTok JSON), so the report can show every event in it. */
+/** A tracking request's POST body (GA4 batches, TikTok JSON, long Meta events), so the report can show every event in it. */
 function trackingBody(request) {
-  if (request.method() !== "POST" || !parseTrackingRequest(request.url(), null)) return null;
-  const body = request.postData();
+  if (request.method() !== "POST") return null;
+  // The body is part of what makes it a hit: an event sent whole in a form body has nothing in its address.
+  const body = formText(request.postData());
+  if (!parseTrackingRequest(request.url(), body)) return null;
   return body ? (body.length > MAX_BODY ? body.slice(0, MAX_BODY) : body) : null;
 }
 

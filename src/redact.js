@@ -93,11 +93,20 @@ function note(found, key, value) {
   return marker(value);
 }
 
-/** Redacts form-encoded parameters (a URL query or a GA4 body line). Returns null when nothing needed it. */
 // Criteo OneTag nests each event as a query string in p0, p1, …; its setEmail entry (e=ce) carries the email hash in m.
 const isNestedEvent = (k, v) => /^p\d+$/.test(k) && /^e=/.test(v);
 const nestedUserKey = (k) => /^m(\[\d*\])?$/.test(k) || isUserDataKey(k);
 
+/** Pinterest's pd parameter: a JSON object of user data, which can be cut at the size limit. Unchanged when it holds none. */
+function redactUserJson(text, found, site) {
+  let data;
+  try { data = JSON.parse(text); } catch { return redactBody(text, found).text; }
+  const before = found.fields.length;
+  const out = JSON.stringify(redactJson(data, "pd", found, isUserDataKey, site));
+  return found.fields.length > before ? out : text;
+}
+
+/** Redacts form-encoded parameters (a URL query or a GA4 body line). Returns null when nothing needed it. */
 function redactParamString(text, found, site) {
   const params = new URLSearchParams(text);
   let changed = false;
@@ -111,6 +120,10 @@ function redactParamString(text, found, site) {
         inner.append(ik, hide ? note(found, ik, iv) : iv);
       }
       out.append(k, inner.toString());
+    } else if (k === "pd" && v.trim().startsWith("{")) {
+      const text = redactUserJson(v, found, site);
+      if (text !== v) changed = true;
+      out.append(k, text);
     } else if (isUserDataKey(k) || isEmail(v, site, k)) {
       changed = true;
       out.append(k, note(found, k, v));
@@ -147,9 +160,26 @@ const PAIR = /"([^"\\]{1,64})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*)/g;
 // A string value the cut left open at the very end.
 const OPEN_VALUE = /("(?:[^"\\]{1,64})"\s*:\s*)"(?:[^"\\]|\\.)*$/;
 
-/** Redacts user data in a POST body: JSON (TikTok) or form-encoded lines (GA4 batches). */
-export function redactBody(body, found = emptyFound()) {
+/**
+ * A multipart form body (what sendBeacon sends for a FormData, as Meta's pixel does) as form-encoded text, so one
+ * reader and one redaction cover both; files are left out. Any other body comes back unchanged.
+ */
+export function formText(body) {
   const text = String(body ?? "");
+  const boundary = /^(--\S+)\r?\nContent-Disposition:\s*form-data/i.exec(text)?.[1];
+  if (!boundary) return text;
+  const params = new URLSearchParams();
+  for (const part of `\n${text}`.split(`\n${boundary}`).slice(1)) {
+    const m = /^\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/.exec(part);
+    const name = m && /;\s*name="([^"]*)"/i.exec(m[1])?.[1];
+    if (name && !/;\s*filename=/i.test(m[1])) params.append(name, m[2].replace(/\r$/, ""));
+  }
+  return params.toString();
+}
+
+/** Redacts user data in a POST body: JSON (TikTok), form-encoded lines (GA4 batches) or a multipart form (Meta). */
+export function redactBody(body, found = emptyFound()) {
+  const text = formText(body);
   const trimmed = text.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {

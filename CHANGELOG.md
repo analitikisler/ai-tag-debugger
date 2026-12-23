@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a Meta event sent by POST, which the pixel does once the address passes 2048 characters (a purchase with many items, for example), read as "(unnamed)" with no parameters, so a planned Purchase was reported as missing. Its name, value, order ID, event ID and user data are now read from the form body. Pinterest events sent in a POST body are read the same way.
+- Fixed: user data in a multipart POST body, and in Pinterest's `pd` parameter, was not redacted in saved captures and exports.
+
 ## 0.23.1 (2026-12-16)
 
 - Fixed in the Chrome extension: a measurement plan whose events are limited to named journeys (`journeys`, as plans drafted for the CLI are) was mostly left unchecked on a recording. An event the recording sent counted as not checked, so the sample plan showed "1 of 11 seen" after a full checkout. A hand recording is no named journey, so the limit no longer applies there: every planned event the recording sent counts and is checked for its required parameters, and one it did not send reads as not reached.

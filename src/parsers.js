@@ -1,5 +1,5 @@
 // Turns raw network requests into normalized tracking hits.
-import { isUserDataKey } from "./redact.js";
+import { formText, isUserDataKey } from "./redact.js";
 // Each parser returns an array of hits (one request can carry several events,
 // e.g. a batched GA4 POST) or null when the request is not for that vendor.
 
@@ -133,20 +133,33 @@ export function parseGa4(url, postData) {
   });
 }
 
-/** @returns {Hit[] | null} */
-export function parseMeta(url) {
+/** A request's parameters wherever they were sent: the query, with a form body's fields over it. */
+function sentParams(u, postData) {
+  const q = new URLSearchParams(u.search);
+  const text = formText(postData).trim();
+  if (text && !text.startsWith("{")) for (const [k, v] of new URLSearchParams(text)) q.set(k, v);
+  return q;
+}
+
+/**
+ * Meta Pixel: facebook.com/tr. The pixel moves its parameters from the query to a form body once the address
+ * passes 2048 characters, which a purchase with many items does.
+ * @returns {Hit[] | null}
+ */
+export function parseMeta(url, postData) {
   const u = new URL(url);
   if (!/(^|\.)facebook\.com$/.test(u.hostname) || u.pathname !== "/tr" && u.pathname !== "/tr/") return null;
+  const q = sentParams(u, postData);
   const params = {};
-  for (const [k, v] of u.searchParams) {
+  for (const [k, v] of q) {
     const m = k.match(/^cd\[(.+)\]$/);
     if (m) params[m[1]] = v;
   }
   // eid is the event ID a server-side (Conversions API) copy of the event must repeat for Meta to count it once.
-  const eventId = u.searchParams.get("eid") || undefined;
+  const eventId = q.get("eid") || undefined;
   if (eventId) params.event_id = eventId;
-  const user = [...u.searchParams].filter(([k]) => isUserDataKey(k));
-  return [{ platform: "meta", delivery: "browser", name: u.searchParams.get("ev") || "(unnamed)", id: u.searchParams.get("id") || undefined, ...(eventId ? { eventId } : {}), params, ...(user.length ? { userFields: Object.fromEntries(user) } : {}), url }];
+  const user = [...q].filter(([k]) => isUserDataKey(k));
+  return [{ platform: "meta", delivery: "browser", name: q.get("ev") || "(unnamed)", id: q.get("id") || undefined, ...(eventId ? { eventId } : {}), params, ...(user.length ? { userFields: Object.fromEntries(user) } : {}), url }];
 }
 
 /** @returns {Hit[] | null} */
@@ -205,11 +218,12 @@ export function parseX(url) {
 const jsonOr = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 const scalars = (obj) => Object.fromEntries(Object.entries(obj && typeof obj === "object" ? obj : {}).filter(([, v]) => v !== null && typeof v !== "object").map(([k, v]) => [k, String(v)]));
 
-/** Pinterest tag: ct.pinterest.com/v3/ with event, tid, ed (event data) and pd (hashed user data). @returns {Hit[] | null} */
-export function parsePinterest(url) {
+/** Pinterest tag: ct.pinterest.com/v3/ (query or form body) with event, tid, ed (event data) and pd (hashed user data). @returns {Hit[] | null} */
+export function parsePinterest(url, postData) {
   const u = new URL(url);
-  const q = u.searchParams;
-  if (u.hostname !== "ct.pinterest.com" || !/^\/v3\/?$/.test(u.pathname) || !q.has("event")) return null;
+  if (u.hostname !== "ct.pinterest.com" || !/^\/v3\/?$/.test(u.pathname)) return null;
+  const q = sentParams(u, postData);
+  if (!q.has("event")) return null;
   const params = scalars(jsonOr(q.get("ed") ?? "{}", {}));
   if (q.has("event_id")) params.event_id = q.get("event_id");
   const user = Object.entries(scalars(jsonOr(q.get("pd") ?? "{}", {}))).filter(([k, v]) => isUserDataKey(k) && v);
