@@ -33,6 +33,7 @@ npm run test:extension            # the extension end to end in Chromium against
 - Every new flag, config field or MCP parameter gets a row in README's tables, and every user-visible change gets a line in CHANGELOG.md.
 - `src/version.js` carries the same version as `package.json`, so shared modules can name it without reading a file.
 - The modules the extension shares (everything `scripts/extension.js` lists from `EXTENSION_ROOTS`) import only other modules in `src/`: no `node:*`, Playwright or npm packages. `test/browser-safe.test.js` enforces it.
+- Colours, fonts, logos and the Pano pattern come from the Çini kit in `cini/`, copied unchanged from its build (`brand/README.md`). The report's CSS names kit roles only, never a colour value; after copying the kit again, run `node scripts/cini.js` (it writes `src/cini.js` and `src/pano.js`) and `node scripts/brand.js`.
 - `server.json` carries the same version as `package.json` in two places; `test/server-json.test.js` enforces it. The Claude plugin in `plugin/` does too: `version` in `plugin/.claude-plugin/plugin.json` and the pinned `npx` package in `plugin/.mcp.json`, enforced by `test/plugin.test.js`.
 - The published package ships an `npm-shrinkwrap.json` that `prepack` writes from `package-lock.json` without development packages (`scripts/shrinkwrap.js`); never commit one.
 - Commit messages are one imperative sentence about what changed for the user.

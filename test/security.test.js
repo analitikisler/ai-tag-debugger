@@ -184,7 +184,7 @@ test("the HTTP server rejects short tokens, big bodies and wrong secrets, and se
     const report = await fetch(`${base}/mcp/${token}/reports/audit1/report.html`);
     assert.equal(report.status, 200);
     // The report's own tab script is allowed by its hash; no other script, style source or image source is.
-    assert.equal(report.headers.get("content-security-policy"), `default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src ${scriptCspSource()}`);
+    assert.equal(report.headers.get("content-security-policy"), `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src ${scriptCspSource()}`);
     assert.equal(report.headers.get("x-content-type-options"), "nosniff");
   } finally {
     server.close();
@@ -577,7 +577,7 @@ test("a page can't write a link or an image into report.md through an event name
 test("a host of dots is not a folder name, the plan page has a content security policy, and a plan's CSV can't carry a formula", async () => {
   for (const url of ["http://../", "http://./", "http://%2e%2e/"]) assert.throws(() => domainOf(url), /has no host name/, url);
   assert.equal(domainOf("https://www.Shop.example/x"), "shop.example");
-  assert.match(renderPlanHtml({ site: "https://shop.example", events: [] }), /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">/);
+  assert.match(renderPlanHtml({ site: "https://shop.example", events: [] }), /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">/);
   assert.equal(toCsv([["=HYPERLINK(\"http://evil.example\")", "+1", "-1", "@x", "plain", "it's"]]), `"'=HYPERLINK(""http://evil.example"")",'+1,'-1,'@x,plain,it's\r\n`);
   // The guard comes off again on import, so a plan with such a value survives the round trip.
   const dir = await mkdtemp(path.join(tmpdir(), "atd-"));

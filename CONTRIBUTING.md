@@ -85,7 +85,7 @@ One module per concern in `src/`, in the order a run goes through them.
 - `html/`: the HTML report. `shell.js` assembles the page (top bar, rail, footer) with one module per section (`summary.js`, `findings.js`, `journeys.js`, `consent.js`, `scope.js`), and `lib.js`, `css.js` and `script.js` hold their helpers, stylesheet and inline script.
 - `i18n.js`: every user-visible string, in `LANGUAGES`.
 - `glossary.js`: what each request parameter means, for the `?` tips in the Network tab.
-- `brand.js` and `whitelabel.js`: the embedded logos (written by `node scripts/brand.js` from `brand/ai/assets/`; the brand guide is `brand/ai/BRAND.md`), and the `report` setting (name, logo, color, PDF).
+- `brand.js`, `cini.js`, `pano.js` and `whitelabel.js`: the embedded logos (written by `node scripts/brand.js` from the Çini kit's `cini/logos/`), the kit's stylesheets, fonts, colour roles and pattern (written by `node scripts/cini.js` from `cini/`; `brand/README.md` says how to update the kit), and the `report` setting (name, logo, color, PDF).
 - `brand-css.js`, `sha256.js` and `version.js`: the brand colour's CSS, the report script's CSP hash and the package version, kept apart from Node so the Chrome extension renders the same report.
 
 **After the run**

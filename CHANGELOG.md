@@ -4,6 +4,7 @@
 
 Fixes from a full review of the project. Three changes can alter results you already rely on: an unfinished journey now exits with 1, ad pixels of every platform are checked for consent, and more cookies count as tracking cookies. A baseline or a CI gate may need a look after the update.
 
+- The HTML report and `plan.html` have a new look, Çini · Mercan, the Analitik İşler design system: warm grounds in light and dark, the Gabarito and Azeret Mono fonts carried in the file, plain platform chips so the severity colours stand out, and a patterned band above the footer (left out of white-labelled reports). The layout is the same. Each file is about 150 KB larger because of the fonts. The Chrome extension's report follows.
 - Fixed: a Meta event sent by POST, which the pixel does once the address passes 2048 characters (a purchase with many items, for example), read as "(unnamed)" with no parameters, so a planned Purchase was reported as missing. Its name, value, order ID, event ID and user data are now read from the form body. Pinterest events sent in a POST body are read the same way.
 - Fixed: user data in a multipart POST body, and in Pinterest's `pd` parameter, was not redacted in saved captures and exports.
 - MCP over HTTP: a request with a malformed address no longer stops the server. `finish_audit` keeps the audit open until the report is written, so a reports folder that cannot be written no longer costs the run.

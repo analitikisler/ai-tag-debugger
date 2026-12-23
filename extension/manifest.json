@@ -16,6 +16,6 @@
   "sandbox": { "pages": ["report/sandbox.html"] },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'",
-    "sandbox": "sandbox allow-scripts allow-popups allow-modals; default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'"
+    "sandbox": "sandbox allow-scripts allow-popups allow-modals; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline'"
   }
 }
