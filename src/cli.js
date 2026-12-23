@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadConfig, runAudit } from "./audit.js";
-import { messages } from "./i18n.js";
+import { loadConfig, readJson, runAudit } from "./audit.js";
+import { LANGUAGES, messages } from "./i18n.js";
 import { helpText } from "./help.js";
 import { validatePlan } from "./schema.js";
 import { replaySavedSite, writeSavedSteps } from "./replay.js";
 import { readBaseline, writeBaseline } from "./baseline.js";
 import { savePlan } from "./plan.js";
-import { DEFAULT_DATA_DIR } from "./workspace.js";
+import { DEFAULT_DATA_DIR, domainOf, listPlanIds, resolvePlan } from "./workspace.js";
 import { resolveSessionFile, sessionFileFor } from "./login.js";
 import { commandText, intentToArgs, isSentence, needsWhatToTest, translate } from "./ask.js";
 
@@ -33,7 +33,9 @@ async function saveLoginSession(values) {
   const session = new AuditSession({ viewport: "desktop", site: values.site, allowedHosts: values["allow-host"], headless: false, login: null, ...(values["allow-private-network"] ? { blockPrivate: false } : {}) });
   await session.start();
   try {
-    await session.act({ action: "goto", url: values.site });
+    // Without this, an address that doesn't open would be "logged in to" on the browser's error page and saved empty.
+    const error = await session.act({ action: "goto", url: values.site });
+    if (error) throw new Error(`Could not open ${values.site}: ${error}`);
     console.log("Log in to the site in the browser window. When you are logged in, come back here and press Enter (Ctrl+C cancels).");
     console.log(`The browser stays on ${session.scope.hosts.join(", ")}; for a login on another host (single sign-on), add --allow-host <host>.`);
     await new Promise((resolve) => {
@@ -123,7 +125,7 @@ async function main(args = process.argv.slice(2)) {
   }
   if (command === "mcp" && !values.help) {
     const { startMcp } = await import("./mcp.js");
-    await startMcp({ http: values.http, port: values.port ? Number(values.port) : undefined, host: values.host, token: values.token ?? (process.env.AITD_MCP_TOKEN || undefined), reportsDir: values.reports, publicUrl: values["public-url"], allowPrivateNetwork: values["allow-private-network"], allowLive: values["allow-live"], allowPlan: values["allow-plan"] });
+    await startMcp({ http: values.http, port: values.port ? Number(values.port) : undefined, host: values.host, token: values.token ?? (process.env.AITD_MCP_TOKEN || undefined), reportsDir: values.reports, publicUrl: values["public-url"], allowPrivateNetwork: values["allow-private-network"], allowLive: values["allow-live"], allowPlan: values["allow-plan"], dataDir: values["data-dir"] });
     return;
   }
   if (command === "login" && !values.help) {
@@ -135,7 +137,9 @@ async function main(args = process.argv.slice(2)) {
     if (!dirs.length) throw new Error("replay needs the folder of at least one site saved with --save-site.");
     let changed = false;
     for (const dir of dirs) {
-      const r = await replaySavedSite(dir, { update: values.update, outDir: dirs.length === 1 ? values.out : undefined }).catch((err) => {
+      // With several sites, each gets a folder of its own under --out.
+      const outDir = values.out ? (dirs.length === 1 ? values.out : path.join(values.out, path.basename(path.resolve(dir)))) : undefined;
+      const r = await replaySavedSite(dir, { update: values.update, outDir }).catch((err) => {
         console.log(`✗ ${dir}: could not replay: ${err.message.split("\n")[0]}`);
         changed = true;
         return null;
@@ -148,13 +152,15 @@ async function main(args = process.argv.slice(2)) {
       for (const k of r.missing) console.log(`    - ${k}`);
       for (const note of r.incomplete) console.log(`    ! ${note}`);
       for (const note of r.foundByText) console.log(`    ~ ${note}`);
+      for (const report of r.reportPaths) console.log(`    report: ${path.relative(process.cwd(), report).startsWith("..") ? report : path.relative(process.cwd(), report)}`);
     }
     if (changed && !values.update) process.exitCode = 1;
     return;
   }
+  // plan.html is written in the language asked for; checked here so a typo stops before the site is explored.
+  if (command === "plan" && values.lang !== undefined && !LANGUAGES[values.lang]) throw new Error(`--lang must be one of ${Object.keys(LANGUAGES).join(", ")}.`);
   if (command === "plan" && positionals[1] === "list" && !values.help) {
     if (!values.site) throw new Error("plan list needs --site <url>: aitd plan list --site https://www.example.com");
-    const { domainOf, listPlanIds } = await import("./workspace.js");
     const ids = await listPlanIds(values["data-dir"] ?? DEFAULT_DATA_DIR, values.site);
     if (!ids.length) throw new Error(`No plan yet for ${domainOf(values.site)}. Draft one with: aitd plan --site ${values.site}`);
     for (const id of ids) console.log(id);
@@ -171,7 +177,6 @@ async function main(args = process.argv.slice(2)) {
     if (!values.site) throw new Error("plan needs --site <url>: aitd plan --site https://www.example.com");
     if (values.topic !== undefined) (await import("./discover.js")).checkTopic(values.topic);
     const dataDir = values["data-dir"] ?? DEFAULT_DATA_DIR;
-    const { domainOf } = await import("./workspace.js");
     domainOf(values.site); // Checked before the browser starts.
     const maxSteps = values["max-steps"] ? Number(values["max-steps"]) : undefined;
     if (maxSteps !== undefined && !(Number.isInteger(maxSteps) && maxSteps > 0)) throw new Error("--max-steps must be a positive whole number.");
@@ -180,7 +185,7 @@ async function main(args = process.argv.slice(2)) {
     const provider = await createProvider({ name: values.provider, model: values.model, baseUrl: values["base-url"] });
     console.log(`Exploring ${values.site} to draft its measurement plan…`);
     const { plan } = await discoverPlan({ site: values.site, topic: values.topic, provider, maxSteps, headed: values.headed, allowedHosts: values["allow-host"], connect: values.connect, log: console.log, ...(values["allow-private-network"] ? { blockPrivate: false } : {}) });
-    const { id, dir } = await savePlan(plan, { dataDir, site: values.site, branding: !values["no-branding"] });
+    const { id, dir } = await savePlan(plan, { dataDir, site: values.site, branding: !values["no-branding"], lang: values.lang });
     const custom = plan.events.filter((e) => e.custom).length;
     const rel = path.relative(process.cwd(), dir);
     console.log(`✓ Saved plan ${id}: ${plan.events.length} events (${custom} custom) and ${plan.user_properties.length} user properties in ${rel.startsWith("..") ? dir : rel}`);
@@ -216,8 +221,6 @@ async function main(args = process.argv.slice(2)) {
   }
   let against = null;
   if (values.against) {
-    const { readJson } = await import("./audit.js");
-    const { resolvePlan } = await import("./workspace.js");
     if (loaded.config.site) {
       try {
         new URL(loaded.config.site);
@@ -235,6 +238,8 @@ async function main(args = process.argv.slice(2)) {
       loaded.config = { ...loaded.config, site: plan.site };
     }
     loaded.plan = plan;
+    // Checked just above with its file name, so runAudit doesn't print the same warnings again.
+    loaded.planValidated = true;
   }
   if (values["keep-bodies"]) loaded.config = { ...loaded.config, keep_bodies: true };
   if (values["allow-host"]?.length) loaded.config = { ...loaded.config, allowed_hosts: [...(loaded.config.allowed_hosts ?? []), ...values["allow-host"]] };
@@ -252,8 +257,8 @@ async function main(args = process.argv.slice(2)) {
   }
   const maxSteps = values["max-steps"] ? Number(values["max-steps"]) : undefined;
   if (maxSteps !== undefined && !(Number.isInteger(maxSteps) && maxSteps > 0)) throw new Error("--max-steps must be a positive whole number.");
-  // run --out is a hidden alias kept for one minor version; --data-dir replaces it.
-  if (values.out) console.log("Note: run --out will be removed in a later version. Runs are saved in aitd/<domain>/runs/<id>/; use --data-dir <dir> to keep them elsewhere.");
+  // run --out is the old way to say where a run is written; it still works, and --data-dir is what the docs name.
+  if (values.out) console.log("Note: run --out is the old option. Runs are saved in aitd/<domain>/runs/<id>/; use --data-dir <dir> to keep them elsewhere.");
   const baselineFile = values.baseline ?? loaded.baselineFile ?? null;
   if (values["update-baseline"] && !baselineFile) throw new Error('--update-baseline needs --baseline <file> or "baseline" in the config.');
   // A baseline that doesn't exist yet is fine when this run writes it.
@@ -293,7 +298,7 @@ async function main(args = process.argv.slice(2)) {
 
   const m = messages(result.lang);
   console.log(`\n${m.ui.counts(result.counts)}`);
-  if (result.baseline) console.log(`${result.baseline.accepted} accepted (baseline ${baselineFile}), ${result.baseline.partial ? `${result.baseline.partial} ${result.baseline.partial === 1 ? "problem" : "problems"} accepted in some places only (still counted), ` : ""}${result.baseline.stale.length} stale baseline ${result.baseline.stale.length === 1 ? "entry" : "entries"}`);
+  if (result.baseline) console.log(m.ui.run.baseline(result.baseline.accepted, baselineFile, result.baseline.partial, result.baseline.stale.length));
   if (result.verdict) console.log(m.ui.cli.verdict(result.verdict.statusText, result.verdict.headline, result.verdict.score));
   // The trend needs two saved runs; with one there is nothing to say yet.
   if (result.trend?.runs >= 2) {
@@ -301,27 +306,30 @@ async function main(args = process.argv.slice(2)) {
     for (const line of historySummaryLines(result.trend, result.lang, result.stability ?? []).slice(0, 3)) console.log(line);
   }
   const shown = (p) => (path.relative(process.cwd(), p).startsWith("..") ? p : path.relative(process.cwd(), p));
-  console.log(`Report: ${shown(result.reportPath)}`);
-  console.log(`Summary: ${shown(result.summaryPath)} (junit.xml next to it)`);
+  console.log(m.ui.run.report(shown(result.reportPath)));
+  console.log(m.ui.run.summary(shown(result.summaryPath)));
   if (values["update-baseline"]) {
     const n = await writeBaseline(baselineFile, { site: loaded.config.site, findings: result.findings });
-    console.log(`Baseline ${baselineFile} now holds ${n} ${n === 1 ? "finding" : "findings"}. Later runs with --baseline fail only on new ones.`);
+    console.log(m.ui.run.baselineWritten(baselineFile, n));
   }
 
-  if (!against && !values.out) await offerLearnedPlan(result, loaded.config.site, values);
+  // A site whose config already carries a plan has one; the offer is for a site with none.
+  if (!against && !values.out && !loaded.plan) await offerLearnedPlan(result, loaded.config.site, values);
 
   if (failOn !== "never") {
     const threshold = levels.indexOf(failOn);
     if (levels.slice(0, threshold + 1).some((l) => result.counts[l] > 0)) process.exitCode = 1;
+    // junit.xml fails a journey that did not finish and the verdict says Fail, so the exit code does too.
+    if (result.runs.some((r) => r.completed === false)) process.exitCode = 1;
   }
   if (result.saveError) process.exitCode = 1;
   if (values["save-steps"]) {
     try {
       const { saved, skipped } = await writeSavedSteps(values["save-steps"], { site: loaded.config.site, plan: result.plan, journeys: result.journeys, runs: result.runs });
-      if (saved.length) console.log(`Saved the steps of ${saved.join(", ")} in ${values["save-steps"]}. Repeat them with: aitd run --config ${values["save-steps"]} --scripted --no-ai`);
-      if (skipped.length) console.log(`No steps to save for ${skipped.join(", ")}.`);
+      if (saved.length) console.log(m.ui.run.stepsSaved(saved.join(", "), values["save-steps"], `aitd run --config ${values["save-steps"]} --scripted --no-ai`));
+      if (skipped.length) console.log(m.ui.run.noStepsToSave(skipped.join(", ")));
     } catch (err) {
-      console.log(`Could not save the steps in ${values["save-steps"]}: ${err.message}`);
+      console.log(m.ui.run.stepsSaveFailed(values["save-steps"], err.message));
       process.exitCode = 1;
     }
   }
@@ -334,7 +342,6 @@ async function showHistory(values) {
   if (!(Number.isInteger(limit) && limit > 0)) throw new Error("--limit must be a positive whole number.");
   const lang = values.lang ?? "en";
   const m = messages(lang);
-  const { domainOf } = await import("./workspace.js");
   domainOf(values.site);
   const { findingTimeline, historySummaryLines, journeyStability, loadHistory, sparkline, trend } = await import("./history.js");
   const history = await loadHistory(values["data-dir"] ?? DEFAULT_DATA_DIR, values.site, { limit });
@@ -363,21 +370,22 @@ async function showHistory(values) {
 // The first run of a site with no plan: offer what it already tracks as its plan.
 async function offerLearnedPlan(result, site, values) {
   const dataDir = values["data-dir"] ?? DEFAULT_DATA_DIR;
-  const { listPlanIds } = await import("./workspace.js");
   if ((await listPlanIds(dataDir, site).catch(() => [])).length) return;
   const { learnPlan } = await import("./learn.js");
   const plan = learnPlan(site, result.runs);
   if (!plan) return;
-  console.log(`\nNo plan yet for this site. It already sends ${plan.events.length} ${plan.events.length === 1 ? "event" : "events"}: ${plan.events.map((e) => `${e.platform}:${e.name}`).join(", ")}`);
+  const t = messages(result.lang).ui.run;
+  console.log(`\n${t.noPlanYet(plan.events.length, plan.events.map((e) => `${e.platform}:${e.name}`).join(", "))}`);
   let save = values.yes;
-  if (!save && process.stdin.isTTY) save = ["", "y", "yes"].includes((await ask("Save them as the site's plan? (Y/n) ")).toLowerCase());
+  // Enter, yes, or evet where the question is asked in Turkish.
+  if (!save && process.stdin.isTTY) save = ["", "y", "yes", "e", "evet"].includes((await ask(t.savePlanQuestion)).toLowerCase());
   if (!save) {
-    if (!process.stdin.isTTY && !values.yes) console.log("Add --yes to save them as the plan, or draft a fuller one with: aitd plan --site " + site);
+    if (!process.stdin.isTTY && !values.yes) console.log(t.addYes(site));
     return;
   }
-  const { id, dir } = await savePlan(plan, { dataDir, site, branding: !values["no-branding"] });
+  const { id, dir } = await savePlan(plan, { dataDir, site, branding: !values["no-branding"], lang: result.lang });
   const rel = path.relative(process.cwd(), dir);
-  console.log(`✓ Saved plan ${id} in ${rel.startsWith("..") ? dir : rel}. Next runs can check against it with --against latest.`);
+  console.log(`✓ ${t.planSaved(id, rel.startsWith("..") ? dir : rel)}`);
 }
 
 // aitd "check my GA tags": shows the matching command and runs it once confirmed.
@@ -397,7 +405,8 @@ async function fromSentence(sentence, values, extra) {
   }
   if (r.unsupported) throw new Error(r.unsupported);
   let args = r.args;
-  const needsSite = !values.site && !args.includes("--site") && (args[0] === "plan" || !args.includes("--against"));
+  // "--against latest", the only form a sentence turns into, is looked up by site; only a plan file the user named can supply one.
+  const needsSite = !values.site && !args.includes("--site") && (args[0] === "plan" || !values.against);
   if (needsSite) {
     const site = await ask("Which site? (e.g. https://www.example.com) ");
     if (!site) throw new Error("A site is needed. Add it to the sentence or pass --site <url>.");
@@ -418,7 +427,6 @@ async function fromSentence(sentence, values, extra) {
 // A run needs something to test: suggest the site's latest plan, else ask for a goal.
 async function whatToTest(args, values) {
   const site = values.site ?? args[args.indexOf("--site") + 1];
-  const { listPlanIds } = await import("./workspace.js");
   const hasPlan = (await listPlanIds(values["data-dir"] ?? DEFAULT_DATA_DIR, site).catch(() => [])).length > 0;
   if (hasPlan) {
     const answer = values.yes ? "" : (await ask("Check against the latest plan? (Y/n) ")).toLowerCase();
@@ -451,18 +459,19 @@ async function planSheet(action, arg, values) {
   if (action === "import") {
     if (!arg) throw new Error("plan import needs a file: aitd plan import plan.xlsx --site https://www.example.com");
     if (!values.site) throw new Error(`plan import needs --site <url>: aitd plan import ${arg} --site https://www.example.com`);
-    const { domainOf } = await import("./workspace.js");
     domainOf(values.site);
     const { plan, warnings } = await readPlanSheet(arg, { site: values.site });
     for (const w of warnings) console.log(`Warning: ${w}`);
-    const { id, dir } = await savePlan(plan, { dataDir, site: values.site });
+    // A sheet has no place for the plan's own settings, so a site that turned Consent Mode checks off keeps them off.
+    const previous = await resolvePlan("latest", { dataDir, site: values.site }).then((found) => readJson(found.file)).catch(() => null);
+    if (previous?.consent_mode === false) plan.consent_mode = false;
+    const { id, dir } = await savePlan(plan, { dataDir, site: values.site, branding: !values["no-branding"], lang: values.lang });
     console.log(`✓ Imported plan ${id}: ${plan.events.length} events and ${plan.user_properties.length} user properties in ${shown(dir)}`);
     return;
   }
   if (!arg) throw new Error("plan export needs a plan: aitd plan export latest --site https://www.example.com");
   const format = (values.format ?? "xlsx").toLowerCase();
   if (!["xlsx", "csv"].includes(format)) throw new Error(`--format must be xlsx or csv (found "${values.format}").`);
-  const { resolvePlan } = await import("./workspace.js");
   const { file } = await resolvePlan(arg, { dataDir, site: values.site });
   const plan = JSON.parse(readFileSync(file, "utf8"));
   const written = await writePlanSheet(plan, path.dirname(file), { format });

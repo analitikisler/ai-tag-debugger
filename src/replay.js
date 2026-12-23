@@ -6,6 +6,7 @@ import path from "node:path";
 import { harName } from "./agent.js";
 import { runAudit } from "./audit.js";
 import { listRunIds, runsDir } from "./workspace.js";
+import { withoutTestParams } from "./campaign.js";
 
 export const SAVED_SITE_FILE = "site.json";
 /** The steps every run leaves in its folder, so the next run can repeat them without a model. */
@@ -27,6 +28,31 @@ export function replayableJourney(run) {
   };
 }
 
+/**
+ * A journey's start as a config should hold it: on the audited site, the path alone and without the test campaign
+ * parameters the run added, so the config also runs against staging or another port. Elsewhere, the address as it is.
+ */
+function portableStart(start, site) {
+  try {
+    const u = new URL(withoutTestParams(start));
+    return u.origin === new URL(site).origin ? u.pathname + u.search + u.hash : start;
+  } catch {
+    return start;
+  }
+}
+
+/** An address on the site the steps were saved from, moved to the same path on another address of that site; any other address as it is. */
+function rebased(url, from, to) {
+  try {
+    const u = new URL(url);
+    const target = new URL(to);
+    if (!from || u.origin !== new URL(from).origin || u.origin === target.origin) return url;
+    return new URL(u.pathname + u.search + u.hash, target.origin).href;
+  } catch {
+    return url;
+  }
+}
+
 /** What a run folder's steps.json holds: one entry per journey and viewport, leaving out journeys that took no repeatable step. */
 export function savedSteps({ site, runs }) {
   return { site, journeys: runs.map(replayableJourney).filter((j) => j.steps.length || j.start) };
@@ -38,17 +64,36 @@ export function savedSteps({ site, runs }) {
  * the journey on it, the newest completed run on another viewport is used, since most sites take the
  * same path on both. Runs that did not complete the journey are skipped, since their steps led nowhere.
  */
-export async function lastSteps(dataDir, site, { journeyId, viewport }) {
+export async function lastSteps(dataDir, site, { journeyId, viewport }, read = stepsReader(dataDir, site)) {
   let other = null;
-  for (const runId of (await listRunIds(dataDir, site)).reverse()) {
-    const saved = await readFile(path.join(runsDir(dataDir, site), runId, STEPS_FILE), "utf8").then(JSON.parse).catch(() => null);
+  for (const runId of (await read.ids()).reverse()) {
+    const saved = await read.steps(runId);
     const done = (saved?.journeys ?? []).filter((j) => j.id === journeyId && !j.incomplete && (j.steps?.length || j.start));
-    const pick = (j) => ({ runId, viewport: j.viewport, start: j.start, steps: j.steps ?? [] });
+    // The runs of http://localhost:4321 and http://localhost:4399 share a folder (as do www and non-www, http and
+    // https), so the saved addresses are moved onto the site being audited now.
+    const here = (url) => rebased(url, saved.site, site);
+    const pick = (j) => ({ runId, viewport: j.viewport, start: j.start && here(j.start), steps: (j.steps ?? []).map((s) => (s.action === "goto" && s.url ? { ...s, url: here(s.url) } : s)) });
     const same = done.find((j) => j.viewport === viewport);
     if (same) return pick(same);
     if (done.length && !other) other = pick(done[0]);
   }
   return other;
+}
+
+/**
+ * Reads a site's run IDs and each run's steps.json at most once. An audit asks lastSteps for every journey and
+ * viewport; with one reader between them the runs folder is listed once and no file is parsed twice.
+ */
+export function stepsReader(dataDir, site) {
+  let ids = null;
+  const files = new Map();
+  return {
+    ids: async () => [...(ids ??= await listRunIds(dataDir, site))],
+    steps(runId) {
+      if (!files.has(runId)) files.set(runId, readFile(path.join(runsDir(dataDir, site), runId, STEPS_FILE), "utf8").then(JSON.parse).catch(() => null));
+      return files.get(runId);
+    },
+  };
 }
 
 /**
@@ -86,7 +131,9 @@ export async function writeSavedSteps(file, { site, plan, journeys, runs }) {
     }
     const i = list.findIndex((j) => j.id === journey.id);
     const { start: _s, steps: _st, incomplete: _in, ...kept } = i === -1 ? { id: journey.id, ...(journey.goal ? { goal: journey.goal } : {}) } : list[i];
-    const entry = { ...kept, ...steps, id: journey.id };
+    // Page loads later in the journey are kept as paths too, for the same reason as the start.
+    const portable = steps.steps.map((s) => (s.action === "goto" && s.url ? { ...s, url: portableStart(s.url, site) } : s));
+    const entry = { ...kept, ...steps, ...(steps.start ? { start: portableStart(steps.start, site) } : {}), steps: portable, id: journey.id };
     if (i === -1) list.push(entry);
     else list[i] = entry;
     saved.push(journey.id);

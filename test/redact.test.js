@@ -30,6 +30,22 @@ test("emails, phones and user ids are replaced with a marker that keeps the leng
   assert.doesNotMatch(cut.text, /me@x/);
 });
 
+test("user data in a multipart body and in Pinterest's pd parameter is redacted", () => {
+  const body = '------X\r\nContent-Disposition: form-data; name="ev"\r\n\r\nPurchase\r\n------X\r\nContent-Disposition: form-data; name="ud[em]"\r\n\r\nme@x.com\r\n------X--\r\n';
+  for (const text of [body, body.slice(0, body.indexOf(".com"))]) {
+    const meta = redactBody(text);
+    assert.doesNotMatch(decodeURIComponent(meta.text), /me@x/);
+    assert.match(meta.text, /ev=Purchase/);
+    assert.deepEqual(meta.plain, ["ud[em]"]);
+  }
+  const pd = encodeURIComponent('{"em":"me@x.com","np":"gtm"}');
+  const pin = redactUrl(`https://ct.pinterest.com/v3/?event=checkout&pd=${pd}`);
+  assert.doesNotMatch(decodeURIComponent(pin.url), /me@x/);
+  assert.match(decodeURIComponent(pin.url), /"np":"gtm"/);
+  assert.deepEqual(pin.plain, ["pd.em"]);
+  assert.doesNotMatch(decodeURIComponent(redactBody(`event=checkout&pd=${encodeURIComponent('{"em":"me@x.co')}`).text), /me@x/);
+});
+
 test("newer Meta fields, email-like values under any name, and bodies cut inside a value are redacted", () => {
   assert.doesNotMatch(redactUrl("https://www.facebook.com/tr/?id=1&udff[em]=a@b.c&udff[ph]=905551112233").url, /a%40b|a@b|905551112233/);
   assert.match(redactParams({ customer_email: "me@x.com" }).customer_email, /^\[redacted/);
@@ -109,6 +125,32 @@ test("the browser stores requests redacted, within a total body budget, and flag
   }
 });
 
+test("the browser reads a Meta event posted as a form or a FormData beacon, and a posted Pinterest event, and stores them redacted", async () => {
+  const session = new AuditSession({ viewport: "desktop", site: url, providers: ["meta", "pinterest"] });
+  await session.start();
+  try {
+    await session.act({ action: "goto", url });
+    await session.page.evaluate(() => {
+      const event = (ev) => ({ id: "1", ev, "cd[value]": "10", "ud[em]": "buyer@mail.example" });
+      const form = new FormData();
+      for (const [k, v] of Object.entries(event("BeaconPurchase"))) form.append(k, v);
+      navigator.sendBeacon("https://www.facebook.com/tr/", form);
+      fetch("https://www.facebook.com/tr/", { method: "POST", mode: "no-cors", body: new URLSearchParams(event("FormPurchase")) }).catch(() => {});
+      fetch("https://ct.pinterest.com/v3/", { method: "POST", mode: "no-cors", body: new URLSearchParams({ event: "checkout", tid: "2", ed: '{"value":19.9}', pd: '{"em":"buyer@mail.example"}' }) }).catch(() => {});
+    });
+    await session.page.waitForTimeout(1000);
+    const sent = Object.fromEntries(session.hits.map((h) => [h.name, h]));
+    for (const [name, value, field] of [["BeaconPurchase", "10", "ud[em]"], ["FormPurchase", "10", "ud[em]"], ["checkout", "19.9", "pd.em"]]) {
+      assert.equal(sent[name]?.params.value, value, name);
+      assert.deepEqual(sent[name].userData, { fields: [field], plain: [field] });
+      assert.ok(session.network.some((c) => c.postData?.includes(name)), `${name}: the body is kept for the report`);
+    }
+    assert.doesNotMatch(JSON.stringify({ hits: session.hits, network: session.network }), /buyer(@|%40)/);
+  } finally {
+    await session.close();
+  }
+});
+
 test("the site's own email addresses, like a mailto link GTM reports on a click, are not visitor data", () => {
   const click = { event: "gtm.linkClick", "gtm.elementUrl": "mailto:hello@analitikisler.com", "gtm.elementText": "hello@analitikisler.com" };
   const own = redactPush(click, undefined, "www.analitikisler.com");
@@ -140,4 +182,40 @@ test("the site's own email addresses, like a mailto link GTM reports on a click,
   assert.ok(checkRun({ events: [] }, run).some((f) => f.check === "pii"));
   hit.params = { customer: "staff@analitikisler.com", page_location: "https://analitikisler.com/" };
   assert.ok(checkRun({ events: [] }, run).some((f) => f.check === "pii"), "an own-domain address outside a link still counts");
+});
+
+test("user data inside a JSON parameter and in CRLF-joined body lines is redacted", () => {
+  const hash = "a".repeat(64);
+  const pinterest = redactUrl(`https://ct.pinterest.com/v3/?event=checkout&pd=${encodeURIComponent(JSON.stringify({ em: hash }))}&ed=${encodeURIComponent('{"value":10}')}`);
+  assert.deepEqual(pinterest.fields, ["pd.em"]);
+  assert.ok(!pinterest.url.includes(hash));
+  // A JSON parameter with no user data comes back exactly as sent.
+  assert.ok(pinterest.url.includes(`ed=${encodeURIComponent('{"value":10}')}`));
+  const body = redactBody("en=purchase&em=jane%40gmail.com&cu=EUR\r\nen=scroll");
+  assert.ok(!body.text.includes("jane"));
+  assert.match(body.text, /&cu=EUR\r\nen=scroll$/);
+});
+
+test("user data in a multipart form body is redacted field by field", () => {
+  const part = (name, value) => `------b\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const body = redactBody(`${part("ev", "Purchase")}${part("ud[em]", "a".repeat(64))}${part("cd[contact]", "jane@gmail.com")}------b--\r\n`);
+  assert.deepEqual(body.fields, ["ud[em]", "cd[contact]"]);
+  assert.ok(!body.text.includes("a".repeat(64)) && !body.text.includes("jane@"));
+  // A multipart body is kept as form-encoded text, which every reader of a saved body already understands.
+  assert.equal(new URLSearchParams(body.text).get("ev"), "Purchase");
+});
+
+test("JSON cut at the size limit still loses emails in arrays and everything under a user data object", () => {
+  const cut = '{"event":"x","emails":["me@x.com","other@y.co"],"user_data":{"sha256_first_name":"abc","zip":"34000"},"properties":{"value":10,"note":"unfinished';
+  const body = redactBody(cut);
+  assert.deepEqual(body.fields, ["user_data.sha256_first_name", "user_data.zip", "(value)", "(value)"]);
+  for (const kept of ["me@x.com", "other@y.co", '"abc"', "34000"]) assert.ok(!body.text.includes(kept), kept);
+  assert.match(body.text, /"value":10/);
+});
+
+test("a GA4 event parameter named like page data is redacted but not reported as plain user data", () => {
+  const found = { fields: [], plain: [] };
+  const out = redactParams({ "ep.country": "TR", "ep.email": "jane@gmail.com" }, found);
+  assert.match(out["ep.country"], /^\[redacted/);
+  assert.deepEqual(found, { fields: ["ep.country", "ep.email"], plain: ["ep.email"] });
 });

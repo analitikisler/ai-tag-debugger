@@ -4,8 +4,11 @@
 // { plan, runs, findings, consentScenarios } (no I/O, no AI, no HTML) and returns plain data; the
 // report decides how to show it. The rules are documented in docs/design/metrics.md.
 
-import { canonicalEvent, expectedIn, groupFindings, hasParam, hitMatchesEvent, isConsentCommand, PLAN_BUCKETS, planCheck, summarize, tagConsentStates } from "./checks.js";
-import { AD_PLATFORMS, CONSENT_STATES, consentTable } from "./consent-table.js";
+import {
+  canonicalEvent, carriesAutoEvent, EMPTY_LIST, expectedIn, GOOGLE_PLATFORMS, groupFindings, hasParam, hitMatchesEvent, isConsentCommand, paramOf, PLAN_BUCKETS, planCheck,
+  sentBefore, SEVERITY_ORDER, summarize, tagConsentStates, V2_SIGNALS,
+} from "./checks.js";
+import { AD_PLATFORMS, CONSENT_STATES, IGNORE, consentTable } from "./consent-table.js";
 import { presetFor } from "./journeys.js";
 import { OWNERS, ownerOf } from "./verify.js";
 
@@ -26,24 +29,13 @@ export const SCORE_WEIGHTS = {
 export const CONVERSION_EVENTS = new Set(["purchase", "generatelead", "lead", "signup", "completeregistration", "subscribe"]);
 
 const PROBLEM_SEVERITIES = ["broken", "risk", "warning"];
-const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
-const GOOGLE_PLATFORMS = new Set(["ga4", "google_ads"]);
-// Consent Mode v2 added two signals to ad_storage and analytics_storage. Google requires them for EEA/UK traffic.
-const V2_SIGNALS = ["ad_user_data", "ad_personalization"];
 // Consent findings that say the visitor's "no" was not honoured, against the ones that say the setup is risky.
 const CONSENT_FAIL_CHECKS = new Set(["after_reject", "cookies_after_reject", "reject_ignored", "reject_button_failed"]);
 const CONSENT_ATTENTION_CHECKS = new Set(["before_consent", "cookies_before_consent", "consent_default_missing", "consent_default_late", "consent_default_not_applied", "consent_v2_missing", "consent_v2_update", "client_id_persisted"]);
 const CONSENT_CHECK = /^(consent_|cookies_|reject_|before_consent|after_reject|client_id_persisted)/;
 
-// Ecommerce parameters sites send under another name (UA-style products/revenue, order ids), as checks.js reads them.
-const PARAM_ALIASES = {
-  items: ["products", "item_list", "contents"],
-  value: ["revenue", "total"],
-  transaction_id: ["order_id", "orderid", "oid"],
-  currency: ["currency_code", "cu"],
-};
-const EMPTY_LIST = /^\s*(\[\s*\])?\s*$/;
-
+// The parameter aliases, the event order and the Consent Mode signals are the checks' own (checks.js), so a metric can
+// never read a hit differently from the finding about it.
 const isConversion = (name) => CONVERSION_EVENTS.has(canonicalEvent(name));
 const isProblem = (f) => PROBLEM_SEVERITIES.includes(f.severity);
 const checked = (ev, run) => !run.providers || run.providers.includes(ev.platform);
@@ -51,18 +43,8 @@ const lowerPlatform = (ev) => ({ ...ev, platform: String(ev.platform ?? "").toLo
 const round = (n, digits = 0) => (n == null ? null : Math.round(n * 10 ** digits) / 10 ** digits);
 const percent = (part, whole) => (whole ? Math.round((part / whole) * 100) : null);
 const emptyCounts = () => ({ broken: 0, risk: 0, warning: 0, info: 0, ok: 0 });
-/** Whether a happened before b: an earlier step, or the same step and an earlier time when both have one. */
-const sentBefore = (a, b) => a.step < b.step || (a.step === b.step && a.t != null && b.t != null && a.t < b.t);
 const byTime = (a, b) => (sentBefore(a, b) ? -1 : sentBefore(b, a) ? 1 : 0);
 const uniq = (list) => [...new Set(list)];
-
-/** A hit's parameter under its own name or the first common alias it carries. */
-function paramOf(hit, name) {
-  for (const n of [name, ...(PARAM_ALIASES[name] ?? [])]) {
-    if (hit.params?.[n] !== undefined && hit.params[n] !== "") return hit.params[n];
-  }
-  return undefined;
-}
 
 /** The run's step with this index, or with this label when the finding only carries the label. */
 const stepOf = (run, ref) => (run?.steps ?? []).find((s) => (typeof ref === "number" ? s.index === ref : s.label === ref)) ?? null;
@@ -167,11 +149,13 @@ export function journeyFunnel({ plan = null, runs = [] } = {}) {
   return runs.map((run) => {
     const { source, events } = expectedEvents(plan, run);
     const rows = events.map((ev) => {
-      const hits = (run.hits ?? []).filter((h) => hitMatchesEvent(ev, h)).sort(byTime);
+      const named = (run.hits ?? []).filter((h) => hitMatchesEvent(ev, h)).sort(byTime);
+      // GA4's first_visit and session_start ride on another hit as a flag; the checks count that as fired, so the funnel does too.
+      const hits = named.length ? named : (run.hits ?? []).filter((h) => carriesAutoEvent(ev, h)).sort(byTime);
       const first = hits[0] ?? null;
       const step = first ? stepOf(run, first.step) : null;
       const required = ev.required_params ?? [];
-      const missingParams = uniq(hits.flatMap((h) => required.filter((p) => !hasParam(h, p))));
+      const missingParams = uniq(named.flatMap((h) => required.filter((p) => !hasParam(h, p))));
       const status = !first ? "missing" : missingParams.length ? "missing_params" : "ok";
       return {
         platform: ev.platform, event: ev.name, conversion: isConversion(ev.name), observed: Boolean(first), count: hits.length,
@@ -247,8 +231,11 @@ function consentDefaultIn(run) {
   const log = run.dataLayerLog ?? [];
   const entry = log.find((e) => isConsentCommand(e, "default")) ?? null;
   // Without a dataLayer command, the Google tag's own state can still show a default (a consent platform's GTM template).
-  const tagStates = entry ? [] : tagConsentStates({ steps: run.steps ?? [] });
+  const allTagStates = tagConsentStates({ steps: run.steps ?? [] });
+  const tagStates = entry ? [] : allTagStates;
   const tagDefault = tagStates.find((st) => st.usedDefault) ?? null;
+  // The tag itself says when a default reached it late, whoever pushed it: the consent_default_late check reads the same flag.
+  const lateByTag = allTagStates.some((st) => st.wasSetLate);
   const set = Boolean(entry || tagDefault);
   const firstGoogleHit = (run.hits ?? []).filter((h) => GOOGLE_PLATFORMS.has(h.platform)).sort(byTime)[0] ?? null;
   const step = entry ? stepOf(run, entry.step) : null;
@@ -259,7 +246,7 @@ function consentDefaultIn(run) {
   return {
     journey: run.journeyId, viewport: run.viewport, present: set, source: entry ? "dataLayer" : tagDefault ? "tag" : null,
     step: entry?.step ?? tagDefault?.step ?? null, stepLabel: step?.label ?? null, ms: entry && step && entry.t != null && step.t != null ? entry.t - step.t : null,
-    beforeFirstGoogleHit: entry && firstGoogleHit ? !sentBefore(firstGoogleHit, entry) : tagDefault ? !tagStates.some((st) => st.wasSetLate) : null,
+    beforeFirstGoogleHit: entry && firstGoogleHit ? !sentBefore(firstGoogleHit, entry) && !lateByTag : tagDefault ? !lateByTag : null,
     v2Signals: { present: set && !missing.length, missing: set ? missing : V2_SIGNALS },
   };
 }
@@ -286,7 +273,8 @@ export function consentCompliance({ plan = null, runs = [], findings = [], conse
     }, 0);
   };
   const rows = platforms.map((platform) => {
-    const beforeConsent = distinct("before_consent", platform);
+    // A tag that sends on the next page without a choice is the same problem the before_consent finding names.
+    const beforeConsent = distinct("before_consent", platform) + (scenarioCount(platform, IGNORE, true) ?? 0);
     const afterReject = distinct("after_reject", platform) + (scenarioCount(platform, "reject", true) ?? 0);
     const afterAnalyticsOnly = AD_PLATFORMS.has(platform) ? scenarioCount(platform, "analytics", true) : null;
     const keptId = distinct("client_id_persisted", platform);

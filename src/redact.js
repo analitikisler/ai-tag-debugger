@@ -86,18 +86,34 @@ const ID_KEY = /(^|\.)(uid|user_id|_uid)$/i;
 const PHONE = /^(\+\d{7,15}|0\d{9,10})$/;
 const isContactValue = (v) => EMAIL.test(String(v).trim()) || PHONE.test(String(v).replace(/[\s()-]/g, ""));
 
+// A GA4 event parameter with one of these names is nearly always the page's own data (the shop's country, a store's
+// city). It is still redacted, since it could be a visitor's, but it is not reported as user data sent in plain text.
+const PAGE_GEO = /^epn?\.(country|city|region|zip|postal_code|st|ct|zp)$/i;
+
 /** Collects what was redacted: { fields: keys, plain: keys whose value was not hashed }. */
 function note(found, key, value) {
   found.fields.push(key);
-  if (!looksHashed(value) && (!ID_KEY.test(String(key)) || isContactValue(value))) found.plain.push(key);
+  if (!looksHashed(value) && !PAGE_GEO.test(key) && (!ID_KEY.test(String(key)) || isContactValue(value))) found.plain.push(key);
   return marker(value);
 }
 
-/** Redacts form-encoded parameters (a URL query or a GA4 body line). Returns null when nothing needed it. */
 // Criteo OneTag nests each event as a query string in p0, p1, …; its setEmail entry (e=ce) carries the email hash in m.
 const isNestedEvent = (k, v) => /^p\d+$/.test(k) && /^e=/.test(v);
 const nestedUserKey = (k) => /^m(\[\d*\])?$/.test(k) || isUserDataKey(k);
 
+/**
+ * JSON inside a parameter, such as Pinterest's pd={"em": "<hash>"}, holds user data under its own keys and can be cut
+ * at the size limit. Unchanged when it holds none.
+ */
+function redactUserJson(text, name, found, site) {
+  let data;
+  try { data = JSON.parse(text); } catch { return redactBody(text, found).text; }
+  const before = found.fields.length;
+  const out = JSON.stringify(redactJson(data, name, found, isUserDataKey, site));
+  return found.fields.length > before ? out : text;
+}
+
+/** Redacts form-encoded parameters (a URL query or a GA4 body line). Returns null when nothing needed it. */
 function redactParamString(text, found, site) {
   const params = new URLSearchParams(text);
   let changed = false;
@@ -111,6 +127,10 @@ function redactParamString(text, found, site) {
         inner.append(ik, hide ? note(found, ik, iv) : iv);
       }
       out.append(k, inner.toString());
+    } else if (!isUserDataKey(k) && /^\s*[{[]/.test(v)) {
+      const text = redactUserJson(v, k, found, site);
+      if (text !== v) changed = true;
+      out.append(k, text);
     } else if (isUserDataKey(k) || isEmail(v, site, k)) {
       changed = true;
       out.append(k, note(found, k, v));
@@ -144,30 +164,85 @@ function redactJson(value, path, found, isKey, site = null) {
 
 // "key": "value" and "key": 123 pairs, for JSON cut at the size limit.
 const PAIR = /"([^"\\]{1,64})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*)/g;
+// An email address as a string anywhere in the text, such as an item of an array.
+const EMAIL_LITERAL = /"([^"\\\s@]+@[^"\\\s@]+\.[^"\\\s@]+)"/g;
+// The start of an object that holds only user data, whatever its keys are called.
+const USER_OBJECT_START = /"(user_data|user_provided_data|enhanced_conversion_data)"\s*:\s*\{/g;
+
+/** Where the object that opens at `from` (the index of its brace) ends, or the text's end when the cut took its close. */
+function objectEnd(text, from) {
+  let depth = 0;
+  let inString = false;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** JSON that no longer parses because it was cut at the size limit: every value under a user data object is redacted, as in whole JSON. */
+function redactUserObjects(text, found) {
+  let out = "";
+  let at = 0;
+  for (const m of text.matchAll(USER_OBJECT_START)) {
+    if (m.index < at) continue; // inside an object already handled
+    const open = m.index + m[0].length - 1;
+    const end = objectEnd(text, open);
+    out += text.slice(at, open) + text.slice(open, end).replace(PAIR, (all, k, sep, raw) => `"${k}"${sep}"${note(found, `${m[1]}.${k}`, raw.startsWith('"') ? raw.slice(1, -1) : raw)}"`);
+    at = end;
+  }
+  return out + text.slice(at);
+}
+
 // A string value the cut left open at the very end.
 const OPEN_VALUE = /("(?:[^"\\]{1,64})"\s*:\s*)"(?:[^"\\]|\\.)*$/;
 
-/** Redacts user data in a POST body: JSON (TikTok) or form-encoded lines (GA4 batches). */
-export function redactBody(body, found = emptyFound()) {
+/**
+ * A multipart form body (what sendBeacon sends for a FormData, as Meta's pixel does) as form-encoded text, so one
+ * reader and one redaction cover both; files are left out. Any other body comes back unchanged.
+ */
+export function formText(body) {
   const text = String(body ?? "");
+  const boundary = /^(--\S+)\r?\nContent-Disposition:\s*form-data/i.exec(text)?.[1];
+  if (!boundary) return text;
+  const params = new URLSearchParams();
+  for (const part of `\n${text}`.split(`\n${boundary}`).slice(1)) {
+    const m = /^\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/.exec(part);
+    const name = m && /;\s*name="([^"]*)"/i.exec(m[1])?.[1];
+    if (name && !/;\s*filename=/i.test(m[1])) params.append(name, m[2].replace(/\r$/, ""));
+  }
+  return params.toString();
+}
+
+/** Redacts user data in a POST body: JSON (TikTok), form-encoded lines (GA4 batches) or a multipart form (Meta). */
+export function redactBody(body, found = emptyFound()) {
+  const text = formText(body);
   const trimmed = text.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
       return { text: JSON.stringify(redactJson(JSON.parse(trimmed), "", found, isUserDataKey)), ...found };
     } catch {
       // Cut at the size limit: redact pairs by name or email-like value, and drop a value left open at the end.
-      const redacted = text
+      const redacted = redactUserObjects(text, found)
         .replace(PAIR, (all, k, sep, raw) => {
           const v = raw.startsWith('"') ? raw.slice(1, -1) : raw;
+          if (v.startsWith("[redacted: ")) return all; // already done, under a user data object
           return isUserDataKey(k) || isEmail(v) ? `"${k}"${sep}"${note(found, k, v)}"` : all;
         })
+        .replace(EMAIL_LITERAL, (all, v) => (isEmail(v) ? `"${note(found, "(value)", v)}"` : all))
         .replace(OPEN_VALUE, '$1"[cut]');
       return { text: redacted, ...found };
     }
   }
   if (/^[^\s{]*=/.test(trimmed)) {
-    const lines = text.split("\n").map((line) => redactParamString(line, found) ?? line);
-    return { text: lines.join("\n"), ...found };
+    // Split with the line breaks kept (gtag.js uses \r\n), so a \r never becomes part of a line's last value.
+    const parts = text.split(/(\r?\n)/).map((part, i) => (i % 2 ? part : redactParamString(part, found) ?? part));
+    return { text: parts.join(""), ...found };
   }
   return { text, ...found };
 }

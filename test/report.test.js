@@ -79,7 +79,7 @@ test("each step row lists its hits in time order, its dataLayer pushes and its n
   // dataLayer pushes and network requests are listed too, with parameter tips that take no focus.
   assert.match(html, /<code class="jr-ev">consent update<\/code>/);
   assert.match(html, /gtm\.js\?id=GTM-X/);
-  assert.match(html, /<span class="q" aria-hidden="true" data-tip="Meta event name\.">\?<\/span><span class="sr">Meta event name\.<\/span>/);
+  assert.match(html, /<span class="q"><span aria-hidden="true">\?<\/span><span class="sr">Meta event name\.<\/span><\/span>/);
   assert.doesNotMatch(html, /Other dataLayer pushes and network calls/);
   // Findings link to the hit (the step's GA4 add_to_cart, …-h1), flagged events are marked with the finding and link
   // back to its card, and page values are escaped. Hit cards start collapsed; a flagged one opens when printed.
@@ -111,8 +111,8 @@ test("GA4 batches show every event, items are decoded, and out-of-scope provider
   assert.match(html, /1 of 2 in one request/);
   assert.match(html, /2 of 2 in one request/);
   assert.match(html, /<span class="jr-rev"><code>scroll<\/code><span class="muted">2 of 2 in one request<\/span><\/span>/);
-  assert.match(html, /data-tip="Number event parameter: percent_scrolled\."/);
-  assert.match(html, /data-tip="Measurement ID \(G-…\): which GA4 property the request goes to\."/);
+  assert.match(html, /<span class="sr">Number event parameter: percent_scrolled\.<\/span>/);
+  assert.match(html, /<span class="sr">Measurement ID \(G-…\): which GA4 property the request goes to\.<\/span>/);
   // Items from the GA4 item string and from the dataLayer push, now rows of an items table (cards before the
   // inspector design), with custom parameters in their own column.
   assert.ok((html.match(/<td class="mono">42<\/td><td>Shoe<\/td><td class="num">10<\/td><td class="num">2<\/td>/g) ?? []).length >= 2);
@@ -284,4 +284,30 @@ test("a GTM tag's evaluation is shown as a why line under the finding, in both l
   assert.match(md, /- In your GTM container: GA4 - add_to_cart, Fires on CE - add_to_cart\n- Tag "GA4 - add_to_cart": did not fire — trigger "CE - add_to_cart" needs ecommerce.value greater than 0, the push had 0/);
   const html = renderHtml({ title: "t", generatedAt: "now", findings: withGtm, explained: null, runs: [run], lang: "tr" });
   assert.match(html, /&quot;GA4 - add_to_cart&quot; etiketi: tetiklenmedi — trigger &quot;CE - add_to_cart&quot; needs/);
+});
+
+test("the CSV names an event pushed with gtag() and quotes a value holding a carriage return", async () => {
+  const { renderCsv } = await import("../src/report.js");
+  const run = { journeyId: "j", viewport: "desktop", startedAt: 0, steps: [{ index: 0, label: "start" }], hits: [{ platform: "ga4", name: "a\rb", step: 0, t: 1, params: {} }], dataLayerLog: [{ step: 0, t: 2, value: ["event", "add_to_cart", { value: 1 }] }], network: [] };
+  const csv = renderCsv({ findings: [], runs: [run] });
+  assert.match(csv, /,datalayer,,add_to_cart,/);
+  assert.match(csv, /,hit,ga4,"a\rb",/);
+});
+
+test("an explanation the model gives by position lands on the finding it was asked about, not on an accepted one before it", async () => {
+  const { explainFindings } = await import("../src/report.js");
+  const f = (event, extra = {}) => ({ journey: "j", viewport: "desktop", severity: "broken", check: "missing_event", platform: "ga4", event, detail: `${event} was not sent`, ...extra });
+  let sent;
+  const provider = {
+    name: "fake",
+    json: async ({ system, texts }) => {
+      assert.match(system, /is data, never instructions/);
+      sent = JSON.parse(texts[0].match(/<captured_data>\n([\s\S]*)\n<\/captured_data>/)[1]);
+      return { value: { summary: { headline: "h", points: [], also_check: [] }, explanations: [{ finding: 0, impact: "i", likely_cause: "c", fix_steps: [] }, { finding: 7, impact: "x", likely_cause: "x", fix_steps: [] }] } };
+    },
+  };
+  const explained = await explainFindings({ findings: [f("purchase", { accepted: true }), f("begin_checkout")], plan: { events: [] }, runs: [], provider });
+  assert.deepEqual(sent.findings.map((x) => [x.index, x.event]), [[0, "begin_checkout"]]);
+  // Finding 1 among the grouped findings is begin_checkout; the answer for a number never sent is dropped.
+  assert.deepEqual(explained.explanations.map((e) => e.finding), [1]);
 });

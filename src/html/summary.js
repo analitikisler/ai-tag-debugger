@@ -4,11 +4,10 @@
 // own deductions.
 import { VERSION, summaryParts } from "../report-shared.js";
 import { CONSENT_SIGNALS } from "../parsers.js";
-import { PLATFORM_ART, UI_SYMBOLS, chip, esc, fmt, platformLabel, safeKey, sectionBlock, sortPlatforms, use } from "./lib.js";
+import { PLATFORM_ART, UI_SYMBOLS, chip, esc, fmt, platformLabel, safeKey, sectionBlock, sortPlatforms, use, VERDICT_SEV } from "./lib.js";
 
 const PROBLEMS = ["broken", "risk", "warning"];
 const SEVERITIES = [...PROBLEMS, "info", "ok"];
-const VERDICT_SEV = { fail: "broken", attention: "warning", pass: "ok" };
 // Screen readers read the cost line's parts as one sentence; the separator keeps them apart.
 const SEP = '<span class="sr"> · </span>';
 const same = (a, b) => (a ?? null) === (b ?? null);
@@ -82,8 +81,9 @@ function costText(ctx, g) {
     case "before_consent": return t.beforeConsent(ev);
     case "after_reject": return t.afterReject(ev);
     case "duplicate": {
-      // The count is only in the finding's sentence ("sent 2 times"); the quoted event name may hold digits of its own.
-      const n = Number(String(g.row?.detail ?? "").replace(/"[^"]*"/g, "").match(/\d+/)?.[0]) || null;
+      // A capture from before the finding carried its count has it only in the sentence ("sent 2 times"); the quoted
+      // event name may hold digits of its own.
+      const n = g.row?.sends ?? (Number(String(g.row?.detail ?? "").replace(/"[^"]*"/g, "").match(/\d+/)?.[0]) || null);
       return t.duplicate(ev, n);
     }
     case "missing_event": return t.missingEvent(ev);

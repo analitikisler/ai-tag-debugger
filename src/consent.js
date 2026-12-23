@@ -7,6 +7,7 @@ import { runPool } from "./pool.js";
 import { CONSENT_SIGNALS } from "./parsers.js";
 import { CONSENT_STATES, IGNORE } from "./consent-table.js";
 import { campaignParamsIn, withCampaignParams } from "./campaign.js";
+import { messages } from "./i18n.js";
 
 // Runs in the page: makes the choice through the consent platform's own API when it has one,
 // otherwise by clicking the banner's accept or reject button. Returns how, or null when it could not.
@@ -83,9 +84,11 @@ const applyInPage = ({ state, selectors }) => {
     // An API that throws falls back to the banner's buttons.
   }
   if (state === "analytics") return null;
-  const words = state === "accept"
-    ? /^(accept|allow|agree|ok|got it|kabul|tümünü kabul|izin ver|onayla|alle akzeptieren|tout accepter)/i
-    : /^(reject|decline|deny|refuse|necessary only|only necessary|reddet|tümünü reddet|kabul etme|ablehnen|tout refuser)/i;
+  const accept = /^(accept|allow|agree|ok(ay)?\b|got it|kabul|tümünü kabul|izin ver|onayla|alle akzeptieren|tout accepter)/i;
+  const reject = /^(reject|decline|deny|refuse|necessary only|only necessary|reddet|tümünü reddet|kabul etm|izin verme|ablehnen|tout refuser)/i;
+  // "Accept necessary only" and "Kabul etmiyorum" start like an accept and are not one.
+  const partial = /\b(necessary|essential|selection|selected|only)\b/i;
+  const words = state === "accept" ? { test: (label) => accept.test(label) && !reject.test(label) && !partial.test(label) } : reject;
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   // Banners drawn inside open shadow roots (Efilli's) count too.
   const roots = [document];
@@ -112,7 +115,7 @@ const applyInPage = ({ state, selectors }) => {
 const cookieless = (h) => !!h.consent && CONSENT_SIGNALS.every((k) => h.consent[k] !== "granted");
 const isAnalyticsOnlyOk = (h) => !!h.consent && CONSENT_SIGNALS.filter((k) => k !== "analytics_storage").every((k) => h.consent[k] !== "granted");
 
-/** Hits per platform and event: { n, quiet } where quiet counts the ones sent with storage denied. */
+/** Hits per platform and event: { n, cookieless, adDenied }, the last two counting the ones sent with every signal or the ad signals denied. */
 const countBy = (hits) => {
   const out = {};
   for (const h of hits) {
@@ -175,7 +178,7 @@ export function scenarioLanding(config, campaign) {
  */
 async function runState(config, state, opts) {
   const session = new AuditSession({
-    viewport: "desktop", site: config.site, allowedHosts: config.allowed_hosts, storageState: config.session_file, connect: config.connect, providers: config.providers,
+    viewport: "desktop", site: config.site, allowedHosts: config.allowed_hosts, storageState: config.session_file, connect: config.connect, providers: config.providers, detect: config.detect_providers,
     blockHits: config.block_hits !== false, headless: !opts.headed, ...(opts.blockPrivate !== undefined ? { blockPrivate: opts.blockPrivate } : config.allow_private_network ? { blockPrivate: false } : {}),
   });
   const landing = scenarioLanding(config, opts.campaign);
@@ -214,6 +217,7 @@ async function runState(config, state, opts) {
 /**
  * Runs every consent scenario on the site's start page. Returns null when the page has no consent
  * banner the tool can answer (the first choice found nothing to click), so the report leaves the section out.
+ * Throws when the start page could not be opened at all, which is not the same as having no banner.
  * opts.concurrency runs the other choices side by side, each in its own browser; default 1.
  * opts.campaign: the campaign parameters to open the start page with, or false for none (see scenarioLanding).
  * opts.blockPrivate: as for AuditSession: true for an MCP server reachable over HTTP, false to never refuse private
@@ -223,15 +227,17 @@ async function runState(config, state, opts) {
 export async function runConsentScenarios(config, opts = {}) {
   const log = opts.log ?? (() => {});
   const first = await runState(config, "accept", opts);
+  if (first.error) throw new Error(first.error);
   if (!first.via) return null;
-  log(`\n▶ consent scenarios (${first.via})`);
+  const t = messages(opts.lang ?? "en").ui.run;
+  log(`\n▶ ${t.scenarios(first.via)}`);
   // The first choice shows whether there is a banner to answer at all; the others don't depend on each other.
   const results = [first, ...(await runPool([IGNORE, ...CONSENT_STATES.slice(1)], opts.concurrency ?? 1, (state) => runState(config, state, opts)))];
   const states = {};
   for (const state of [IGNORE, ...CONSENT_STATES]) {
     const r = results.find((x) => x.state === state);
     states[state] = r.error ? { via: null, error: r.error } : { via: r.via, ...(r.after ? { after: r.after } : {}), ...(r.facts ? { facts: r.facts } : {}) };
-    log(`  ${state}: ${r.error ? `✗ ${r.error}` : r.via ? `${Object.values(r.after ?? {}).reduce((s, e) => s + Object.values(e).reduce((a, b) => a + b.n, 0), 0)} tracking hits` : "not supported here"}`);
+    log(`  ${state}: ${r.error ? `✗ ${r.error}` : r.via ? t.scenarioHits(Object.values(r.after ?? {}).reduce((s, e) => s + Object.values(e).reduce((a, b) => a + b.n, 0), 0)) : t.scenarioUnsupported}`);
   }
   return { cmp: first.via, landing: first.landing, before: first.before, beforeFacts: first.beforeFacts, states };
 }
