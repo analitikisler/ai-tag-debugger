@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { browserEnv, installBrowser, launchChromium } from "./browser.js";
+import { KIT_COLORS } from "./cini.js";
 
 const LOGO_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml" };
 const MAX_LOGO_BYTES = 512 * 1024;
@@ -43,7 +44,8 @@ function normalizeHex(hex) {
 export { brandCss, brandTokens, contrast } from "./brand-css.js";
 
 // A forwarded PDF loses its file name, so every page carries the document title and the page number (Chromium fills the spans).
-const PDF_FOOTER = '<div style="width:100%;font:9px \'Google Sans\',system-ui,sans-serif;color:#566479;padding:0 10mm;display:flex;justify-content:space-between"><span class="title"></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>';
+// It is a separate page that sees neither the report's CSS nor its fonts, so it takes the kit's muted colour from tokens.json.
+const PDF_FOOTER = `<div style="width:100%;font:9px system-ui,sans-serif;color:${KIT_COLORS.light.muted};padding:0 10mm;display:flex;justify-content:space-between"><span class="title"></span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`;
 
 /** Prints an HTML report to a PDF with Chromium. The print styles stack every tab and open every details, so the PDF holds the whole report. */
 export async function writePdf(htmlPath, pdfPath) {

@@ -5,7 +5,8 @@ import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/", "reports/", "aitd/", "saved/", "extension/core/", "dist/"] },
+  // cini/ is the Çini kit, copied unchanged from its build, and src/pano.js its pattern; they are not ours to lint.
+  { ignores: ["node_modules/", "reports/", "aitd/", "saved/", "extension/core/", "dist/", "cini/", "src/pano.js"] },
   js.configs.recommended,
   {
     languageOptions: { ecmaVersion: 2024, sourceType: "module", globals: { ...globals.node, ...globals.browser } },

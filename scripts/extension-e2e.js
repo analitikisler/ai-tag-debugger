@@ -220,6 +220,9 @@ try {
   const frame = report.frames().find((f) => f.url().endsWith("sandbox.html"));
   await frame.waitForSelector("text=localhost");
   assert.equal(await frame.evaluate(() => document.documentElement.lang), "tr");
+  // The sandbox's own policy applies on top of the report's, so it has to let the report's inlined fonts load too.
+  const faces = await frame.evaluate(async () => (await Promise.all(["16px Gabarito", "16px 'Azeret Mono'"].map((f) => document.fonts.load(f)))).map((list) => list.map((x) => x.status)));
+  assert.deepEqual(faces, [["loaded"], ["loaded"]], "the report's fonts load in the sandbox");
   assert.deepEqual(errors, [], "no errors in the panel");
   // Recording starts with a reload: the page being left still sends its goodbye hit (load 1), which belongs to the
   // visit before the recording, so it must not be recorded; the reloaded page's own hit (load 2) must be.
