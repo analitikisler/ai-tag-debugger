@@ -121,6 +121,8 @@ function owner(name) {
   if (/^_tt|^_ttp/.test(name)) return "tiktok";
   if (/^_cl[ck]|^_clsk/.test(name)) return "clarity";
   if (/^_hj/.test(name)) return "hotjar";
+  if (/^_rdt_/.test(name)) return "reddit";
+  if (/^_ym_/.test(name)) return "yandex_metrica";
   if (/^_uet/.test(name)) return "microsoft_ads";
   if (/^_pin/.test(name)) return "pinterest";
   return null;

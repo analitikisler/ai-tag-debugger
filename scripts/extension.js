@@ -16,6 +16,7 @@ export const EXTENSION_ROOTS = [
   "src/parsers.js",
   "src/redact.js",
   "src/checks.js",
+  "src/compare.js",
   "src/gtm.js",
   "src/journeys.js",
   "src/frames.js",

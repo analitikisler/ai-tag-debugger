@@ -38,6 +38,10 @@ function tagPlatform(tag, p) {
   const text = `${tag.type} ${tag.name ?? ""} ${p.html ?? ""}`.toLowerCase();
   if (/fbq\(|facebook|meta pixel|\bmeta\b/.test(text)) return "meta";
   if (/ttq\.|tiktok/.test(text)) return "tiktok";
+  if (/\brdt\(|reddit/.test(text)) return "reddit";
+  if (/\b_tfa\b|taboola/.test(text)) return "taboola";
+  if (/\bobapi\(|outbrain/.test(text)) return "outbrain";
+  if (/\bym\(|yandex/.test(text)) return "yandex_metrica";
   return null;
 }
 
@@ -46,6 +50,7 @@ function tagEvents(tag, p) {
   if (tag.type === "gaawc" || tag.type === "googtag") return ["page_view"];
   const names = EVENT_PARAMS.map((k) => p[k]).filter((v) => typeof v === "string" && v);
   for (const m of String(p.html ?? "").matchAll(/(?:fbq|ttq)\s*(?:\(\s*['"](?:track|trackCustom)['"]\s*,|\.track\s*\()\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
+  for (const m of String(p.html ?? "").matchAll(/(?:\b(?:rdt|obApi)\s*\(\s*['"]track['"]|\bym\s*\(\s*\d+\s*,\s*['"]reachGoal['"])\s*,\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
   if (/fbq\s*\(\s*['"]init['"]/.test(p.html ?? "") || /ttq\.page\s*\(/.test(p.html ?? "")) names.push("PageView", "Pageview");
   return names;
 }
@@ -208,8 +213,9 @@ function condition(c, ctx, variables, trigger, m) {
  * @param {any} trigger A trigger from the container export.
  * @param {{ value: any, url?: string }[]} pushes The run's dataLayerLog entries, in order.
  * @param {any[]} [variables] The export's variable list, for conditions that read Data Layer Variables.
- * @returns {{ fired: true | false | "unknown", reason: string, matched?: number, matches?: number[] }} `matches` are the
- *   indexes of the pushes it fired on (a page trigger fires once per page), `matched` the first of them.
+ * @returns {{ fired: true | false | "unknown", reason: string, matched?: number, matches?: number[], misses?: { at: number, reason: string, unknown: boolean }[] }}
+ *   `matches` are the indexes of the pushes it fired on (a page trigger fires once per page), `matched` the first of
+ *   them; `misses` the pushes that carried its event but did not meet its conditions, with the condition that failed.
  */
 export function evaluateTrigger(trigger, pushes, variables = [], lang = "en") {
   const m = messages(lang).gtm;
@@ -223,6 +229,7 @@ export function evaluateTrigger(trigger, pushes, variables = [], lang = "en") {
   let failed = null;
   let unknown = null;
   const matches = [];
+  const misses = [];
   let firedOn = null;
   for (let i = 0; i < pushes.length; i++) {
     const model = pushModel(pushes[i]?.value);
@@ -234,6 +241,7 @@ export function evaluateTrigger(trigger, pushes, variables = [], lang = "en") {
     if (events.some((r) => r.ok === false)) continue;
     const vague = events.find((r) => r.ok === "unknown");
     if (vague) {
+      misses.push({ at: i, reason: vague.reason, unknown: true });
       unknown ??= vague;
       continue;
     }
@@ -242,12 +250,15 @@ export function evaluateTrigger(trigger, pushes, variables = [], lang = "en") {
     if (!result) {
       firedOn ??= model.event ?? event;
       matches.push(i);
-    } else if (result.ok === "unknown") unknown ??= result;
-    else failed ??= result;
+    } else {
+      misses.push({ at: i, reason: result.reason, unknown: result.ok === "unknown" });
+      if (result.ok === "unknown") unknown ??= result;
+      else failed ??= result;
+    }
   }
-  if (matches.length) return { fired: true, reason: m.triggerFired(name, firedOn), matched: matches[0], matches };
-  if (unknown) return { fired: "unknown", reason: unknown.reason };
-  if (failed) return { fired: false, reason: failed.reason };
+  if (matches.length) return { fired: true, reason: m.triggerFired(name, firedOn), matched: matches[0], matches, misses };
+  if (unknown) return { fired: "unknown", reason: unknown.reason, misses };
+  if (failed) return { fired: false, reason: failed.reason, misses };
   if (PAGE_ACTION_EVENTS[type] && !seen) return { fired: "unknown", reason: m.pageTrigger(name, type.toLowerCase().replace(/_/g, " ")) };
   if (PAGE_EVENTS[type] && !seen) return { fired: false, reason: m.noPageEvent(name, event) };
   return { fired: false, reason: m.noPush(triggerEvents(trigger).join(", ") || event || name) };
@@ -285,6 +296,57 @@ function evaluateTag(tag, byId, pushes, variables, m, lang) {
     why ??= blocked ? m.blocked(blocked.name) : m.consentDenied(denied);
   }
   return { fired: false, why };
+}
+
+/**
+ * What each dataLayer push did in the container: Map of push index to [{ name, platform, fired, why }], the tags whose
+ * trigger the push carried the event of. fired: true, false (a condition failed, an exception, denied consent, paused)
+ * or "unknown" (only the page can tell). Tags the push had nothing to do with are left out.
+ */
+export function tagsByPush(container, pushes, lang = "en") {
+  const m = messages(lang).gtm;
+  const v = container?.containerVersion ?? container ?? {};
+  const byId = new Map((v.trigger ?? []).map((t) => [String(t.triggerId), t]));
+  const cache = new Map();
+  const evaluate = ({ id }) => {
+    if (!cache.has(id)) {
+      const raw = byId.get(id) ?? BUILT_IN_TRIGGERS[id];
+      cache.set(id, raw ? evaluateTrigger(raw, pushes, v.variable ?? [], lang) : { fired: "unknown", reason: "" });
+    }
+    return cache.get(id);
+  };
+  const out = new Map();
+  const add = (at, entry) => out.set(at, [...(out.get(at) ?? []), entry]);
+  for (const tag of containerTags(container)) {
+    const results = tag.triggers.map(evaluate);
+    const fired = new Set(results.flatMap((r) => r.matches ?? []));
+    const base = { name: tag.name, platform: tag.platform };
+    for (const at of fired) {
+      const blocked = tag.blocking.find((b) => evaluate(b).matches?.includes(at));
+      const consent = consentAt(pushes, at);
+      const denied = tag.consent.find((type) => consent[type] === "denied");
+      const why = tag.paused ? m.paused : blocked ? m.blocked(blocked.name) : denied ? m.consentDenied(denied) : null;
+      add(at, { ...base, fired: !why, why: why ?? m.fired });
+    }
+    const missed = new Map();
+    for (const x of results.flatMap((r) => r.misses ?? [])) if (!fired.has(x.at) && !missed.has(x.at)) missed.set(x.at, x);
+    for (const [at, x] of missed) add(at, { ...base, fired: x.unknown && !tag.paused ? "unknown" : false, why: tag.paused ? m.paused : x.reason });
+  }
+  return out;
+}
+
+/** The parts of a container export the functions here read, so a stored copy does not carry its templates and folders. */
+export function slimContainer(container) {
+  const v = container?.containerVersion ?? container ?? {};
+  const pick = (list, keys) => (list ?? []).map((x) => Object.fromEntries(keys.filter((k) => x[k] !== undefined).map((k) => [k, x[k]])));
+  return {
+    containerVersion: {
+      ...(v.container?.publicId ? { container: { publicId: v.container.publicId } } : {}),
+      tag: pick(v.tag, ["tagId", "name", "type", "parameter", "firingTriggerId", "blockingTriggerId", "paused", "consentSettings"]),
+      trigger: pick(v.trigger, ["triggerId", "name", "type", "customEventFilter", "filter"]),
+      variable: pick(v.variable, ["variableId", "name", "type", "parameter"]),
+    },
+  };
 }
 
 /**

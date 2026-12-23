@@ -298,3 +298,42 @@ test("a request the site's security policy refused is a broken finding naming th
   assert.equal(f.severity, "broken");
   assert.match(f.detail, /script-src-elem directive does not allow connect\.facebook\.net/);
 });
+
+test("push_not_sent: a loss between the dataLayer and GA4 is a warning, a changed value is info", () => {
+  const ecommerce = { value: 20, currency: "EUR", transaction_id: "T1", items: [{ item_id: "a" }, { item_id: "b" }] };
+  const of = (params, items, pushes = [{ event: "purchase", ecommerce }], name = "purchase") => checkRun({ events: [] }, {
+    journeyId: "j", viewport: "desktop", completed: true, steps: [{ index: 0, label: "s" }], consentStep: null,
+    dataLayerLog: pushes.map((value, i) => ({ value, step: 0, t: 1000 + i })),
+    hits: [{ platform: "ga4", id: "G-1", name, params, items, step: 0, t: 5000, url: "https://www.google-analytics.com/g/collect?v=2" }],
+  }).filter((f) => f.check === "push_not_sent").map((f) => [f.severity, f.detail]);
+  const full = { value: "20.00", currency: "EUR", transaction_id: "T1" };
+  assert.deepEqual(of(full, ["ida", "idb"]), []);
+  const [[severity, detail]] = of({ transaction_id: "T1" }, ["ida"]);
+  assert.equal(severity, "warning");
+  assert.match(detail, /value was "?20"? .*currency.*2 items and the hit 1/s);
+  assert.equal(of({ ...full, value: "16.67" }, ["ida", "idb"])[0][0], "info");
+  // Three adds in one batch: a hit that matches any of the pushes lost nothing.
+  const add = (value) => ({ event: "add_to_cart", ecommerce: { value, currency: "EUR", items: [{}] } });
+  assert.deepEqual(of({ value: "1", currency: "EUR" }, ["a"], [add(1), add(2), add(3)], "add_to_cart"), []);
+  // No such push, an older Universal Analytics push, a gtag() call.
+  assert.deepEqual(of({}, [], [{ event: "other", ecommerce }]), []);
+  assert.deepEqual(of({}, [], [{ event: "purchase", ecommerce: { purchase: { actionField: { revenue: 20 } } } }]), []);
+  assert.equal(of({ currency: "EUR" }, [], [["event", "purchase", { value: 20, currency: "EUR" }]]).length, 1);
+});
+
+test("route changes: a page_view that is missing, or that still names the page before", () => {
+  const page = (name) => `https://shop.test/${name}`;
+  const step = (index, action, name, t) => ({ index, label: name || "home", action, url: page(name), title: `T ${name}`, t });
+  const view = (name, t, title = `T ${name}`) => ({ platform: "ga4", name: "page_view", params: { page_location: page(name), page_title: title }, step: 0, t, url: "https://www.google-analytics.com/g/collect?v=2" });
+  const of = (steps, hits, endedAt = 20000) => checkRun({ events: [] }, { journeyId: "j", viewport: "desktop", completed: true, consentStep: null, dataLayerLog: [], steps, hits, endedAt })
+    .filter((f) => f.check.startsWith("spa_")).map((f) => f.check);
+  const steps = [step(0, "navigate", "", 0), step(1, "route", "a", 5000), step(2, "route", "b", 10000)];
+  assert.deepEqual(of(steps, [view("", 100), view("a", 5100), view("b", 10100)]), []);
+  assert.deepEqual(of(steps, [view("", 100), view("a", 5100)]), ["spa_page_view_missing"]);
+  assert.deepEqual(of(steps, [view("", 100), view("a", 5100), view("a", 10100)]), ["spa_page_view_stale"], "the old address");
+  assert.deepEqual(of(steps, [view("", 100), view("a", 5100), view("b", 10100, "T a")]), ["spa_page_view_stale"], "the old title");
+  assert.deepEqual(of(steps, [view("", 100), view("a", 10050), view("b", 10100)]), [], "a view GA4 held back");
+  assert.deepEqual(of(steps, [view("", 100), view("a", 5100)], 11000), [], "stopped before it could send");
+  assert.deepEqual(of(steps, []), [], "a site without page_view is not judged");
+  assert.deepEqual(of([step(0, "navigate", "", 0), step(1, "route", "home", 300)], [view("", 100)]), [], "the app tidying its address");
+});

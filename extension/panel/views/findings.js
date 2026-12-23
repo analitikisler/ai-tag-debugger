@@ -1,7 +1,7 @@
 // The Findings tab (§8): the verdict with its score, the finding cards worst first, the checks that passed, plan
 // coverage, the platforms recorded but not checked, and the report and exports. Before Stop: the live warnings.
 import { state, m, all, render, actions } from "../state.js";
-import { el, icon, button, upper } from "../ui.js";
+import { el, icon, button, upper, when } from "../ui.js";
 import { PROVIDERS } from "../../core/parsers.js";
 import { stepNo, stepInfo } from "./common.js";
 
@@ -65,6 +65,40 @@ function verdictBlock(a, counts) {
       el("div", { class: "vhead", text: v.headline }), el("div", { class: "sevs" }, pills)));
 }
 
+/** The container's tags that send the finding's event, with why each did or did not fire. */
+function gtmLines(f) {
+  const t = m().findings;
+  if (!f.gtm) return null;
+  if (!f.gtm.length) return el("div", { class: "fix gtmline", text: t.gtmNoTag });
+  return el("div", { class: "fix gtmline" }, el("b", { text: t.gtm }), el("ul", { class: "gtmtags" }, f.gtm.map((tag) => el("li", {}, el("b", { text: tag.name }), tag.evaluation ? `: ${tag.evaluation.why}` : ""))));
+}
+
+/** The open recording against an earlier one: events and parameters that stopped, problems that came and went. */
+function diffCard() {
+  const t = m().findings.diff;
+  const d = state.diff;
+  if (!d || d.rec !== state.rec) {
+    const earlier = state.history.list.some((r) => r.stoppedAt && r.id !== state.history.undo && r.host === state.recording.host && r.startedAt < state.recording.startedAt);
+    return earlier ? el("div", { class: "diff" }, button(t.start, () => actions.compareWith(), { cls: "linkbtn", id: "diffStart" })) : null;
+  }
+  const name = (e) => `${PROVIDERS[e.platform] ?? e.platform} ${e.event}${e.id ? ` (${e.id})` : ""}`;
+  const problem = (f) => firstSentence(readable(f.detail));
+  const block = (title, items) => (items.length ? [el("h4", { text: title }), el("ul", {}, items.map((text) => el("li", { text })))] : []);
+  const r = d.result;
+  const blocks = r ? [
+    ...block(t.gone, r.gone.filter((e) => e.visited).map(name)),
+    ...block(t.params, r.params.map((e) => t.lost(name(e), e.lost.join(", ")))),
+    ...block(t.new, r.new.map(problem)),
+    ...block(t.fixed, r.fixed.map(problem)),
+    ...block(t.added, r.added.map(name)),
+    ...block(t.goneUnvisited, r.gone.filter((e) => !e.visited).map(name)),
+  ] : [];
+  return el("section", { class: "diff", id: "diff" },
+    el("div", { class: "row" }, el("b", { text: t.title(when(d.when)) }), button(t.close, () => { state.diff = null; render(); }, { cls: "linkbtn" })),
+    r ? (blocks.length ? blocks : el("p", { class: "small", text: t.same })) : el("p", { class: "small", role: "alert", text: t.failed }),
+    r ? el("p", { class: "small", text: t.note }) : null);
+}
+
 function findingCard(f, model, showFix) {
   const t = m().findings;
   const sev = all().severity;
@@ -79,6 +113,7 @@ function findingCard(f, model, showFix) {
     el("div", { class: "top" }, el("span", { class: `sevlab ${f.severity}`, text: upper(sev[f.severity]) }), where,
       row ? el("button", { class: "goto", type: "button", onclick: () => actions.showRow(row.key) }, t.showHit, icon("chev-r", "s")) : null),
     el("h4", { text: title }), rest ? el("p", { text: rest }) : null,
+    gtmLines(f),
     fix ? el("div", { class: "fix" }, el("b", { text: t.fix }), ` ${fix}`) : null);
 }
 
@@ -118,6 +153,7 @@ export function findingsView(model) {
   const passList = state.passedOpen ? el("ul", { class: "passlist" }, passed.map((f) => el("li", { text: `✓ ${firstSentence(f.detail)}` }))) : null;
   return el("div", { class: "findings", role: "region", "aria-label": m().tabs.findings },
     verdictBlock(a, counts),
+    diffCard(),
     list.map((f) => {
       // Info cards say what was seen; a fix (and the CLI's "re-run this journey") belongs to problems only.
       const fix = f.severity === "info" ? null : all().fix[f.check];

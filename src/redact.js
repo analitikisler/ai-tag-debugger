@@ -119,7 +119,11 @@ function redactParamString(text, found, site) {
   let changed = false;
   const out = new URLSearchParams();
   for (const [k, v] of params) {
-    if (isNestedEvent(k, v)) {
+    if (k === "browser-info" && /(^|:)uid:[^:]/.test(v)) {
+      // Yandex Metrica packs its fields as key:value pairs in one parameter; uid is the site's own user ID.
+      changed = true;
+      out.append(k, v.replace(/(^|:)uid:([^:]+)/g, (_, start, id) => `${start}uid:${note(found, "uid", id)}`));
+    } else if (isNestedEvent(k, v)) {
       const inner = new URLSearchParams();
       for (const [ik, iv] of new URLSearchParams(v)) {
         const hide = nestedUserKey(ik) || isEmail(iv, site, ik);

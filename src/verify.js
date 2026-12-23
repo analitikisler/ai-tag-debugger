@@ -14,6 +14,7 @@ const OWNER_BY_CHECK = {
   purchase_total_mismatch: "developer",
   purchase_repeated: "developer",
   hit_csp_blocked: "developer",
+  spa_page_view_stale: "developer",
   pii_datalayer: "developer",
   journey_incomplete: "developer",
   server_side: "developer",

@@ -3,7 +3,7 @@
 // Start over do. The tabs themselves are in views/; every string comes from core/i18n.js (src/i18n.js).
 import { LANGUAGES } from "../core/i18n.js";
 import { buildRun, labelsFor } from "../lib/run.js";
-import { analyze, captureJson, readPlan, reportHtml } from "../lib/analyze.js";
+import { analyze, captureJson, compareRecordings, readContainer, readPlan, reportHtml } from "../lib/analyze.js";
 import { deleteRecording, getEvents, getRecording, listRecordings, putRecording } from "../lib/store.js";
 import { canonicalEvent, stoppedInBrowser } from "../core/checks.js";
 import { buildModel, OFFERED } from "./model.js";
@@ -23,7 +23,7 @@ import { installKeys } from "./keys.js";
 const TABS = ["events", "dataLayer", "consent", "findings", "history"];
 const SEVERITIES = ["broken", "risk", "warning", "info"];
 // Checks about an event or a setup that is missing: there is no hit to jump to.
-const ABSENT = new Set(["missing_event", "ga4_automatic_event", "planned_out_of_scope", "journey_incomplete", "consent_default_missing", "page_blocked", "page_crashed", "container_not_run", "container_failed", "container_held", "hit_csp_blocked"]);
+const ABSENT = new Set(["missing_event", "ga4_automatic_event", "planned_out_of_scope", "journey_incomplete", "consent_default_missing", "page_blocked", "page_crashed", "container_not_run", "container_failed", "container_held", "hit_csp_blocked", "spa_page_view_missing"]);
 const DEFAULT_PLATFORMS = ["ga4", "google_ads", "meta"];
 // Opened as a page (panel.html?tab=<id>) instead of in the side panel, it follows that tab: for a separate window,
 // and for the end-to-end test, which cannot open Chrome's side panel.
@@ -135,8 +135,10 @@ async function enterHost(host) {
   if (state.setup.host) filters.set(state.setup.host, { ...state.filter });
   state.setup.host = host;
   state.filter = filters.get(host) ?? { search: "", on: null, extra: new Set(), sentTo: "any" };
-  const { platforms = {}, plans = {}, setupOptions = {} } = await load(["platforms", "plans", "setupOptions"]);
+  const { platforms = {}, plans = {}, containers = {}, setupOptions = {} } = await load(["platforms", "plans", "containers", "setupOptions"]);
   state.setup.plan = plans[host] ?? null;
+  state.setup.gtm = containers[host] ?? null;
+  state.setup.gtmError = null;
   state.setup.planError = null;
   state.setup.reload = setupOptions.reload ?? true;
   state.setup.clear = setupOptions.clear ?? false;
@@ -446,7 +448,7 @@ function runAnalysis() {
     if (state.analysis?.key !== key) return;
     try {
       const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, labels: labelsFor(state.lang) });
-      const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, lang: state.lang }) };
+      const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, gtm: r.gtm?.container ?? null, lang: state.lang }) };
       state.analysis = { key, result };
       state.analysisError = false;
       const cov = result.metrics?.coverage;
@@ -472,13 +474,14 @@ function runAnalysis() {
 
 // ---------- actions ----------
 
-async function savePlan(entry) {
+/** Keeps a file for the site shown: store is "plans" or "containers", field its place in state.setup. */
+async function saveForSite(store, field, entry) {
   const host = state.setup.host;
   if (!host) return;
-  const { plans = {} } = await load("plans");
-  if (entry) plans[host] = entry; else delete plans[host];
-  await save({ plans });
-  state.setup.plan = entry;
+  const all = (await load(store))[store] ?? {};
+  if (entry) all[host] = entry; else delete all[host];
+  await save({ [store]: all });
+  state.setup[field] = entry;
 }
 
 function applyTheme() {
@@ -515,6 +518,7 @@ Object.assign(actions, {
     if (!LANGUAGES[lang]) return;
     state.lang = lang;
     state.analysis = null;
+    state.diff = null;
     await save({ lang });
     render();
   },
@@ -542,10 +546,17 @@ Object.assign(actions, {
   async loadPlanFile(file) {
     const { plan, error } = readPlan(await file.text());
     state.setup.planError = error ?? null;
-    if (!error) await savePlan({ name: file.name, plan });
+    if (!error) await saveForSite("plans", "plan", { name: file.name, plan });
     render();
   },
-  async removePlan() { await savePlan(null); render(); },
+  async removePlan() { await saveForSite("plans", "plan", null); render(); },
+  async loadContainerFile(file) {
+    const { error, ...entry } = readContainer(await file.text());
+    state.setup.gtmError = error ?? null;
+    if (!error) await saveForSite("containers", "gtm", { name: file.name, ...entry });
+    render();
+  },
+  async removeContainer() { await saveForSite("containers", "gtm", null); render(); },
   async askAccess() {
     const granted = await chrome.permissions.request(SITES).catch(() => false);
     state.setup.denied = !granted;
@@ -683,6 +694,7 @@ Object.assign(actions, {
       state.recording = { ...state.recording, providers: [...state.recording.providers, key] };
       await putRecording(state.recording).catch(() => {});
       state.analysis = null;
+      state.diff = null;
     }
     state.filter.extra.delete(key);
     state.layer = null;
@@ -694,6 +706,31 @@ Object.assign(actions, {
     state.historyOnly = false;
     await loadRecording(id);
     state.view = "findings";
+    render();
+  },
+  /** Compares the open recording with another of the site, the one before it when none is named; the earlier is the base. */
+  async compareWith(id = null) {
+    const open = state.recording;
+    const own = state.history.list.filter((r) => r.stoppedAt && r.id !== state.history.undo && r.host === open.host && r.id !== open.id);
+    const other = id ? own.find((r) => r.id === id) : own.find((r) => r.startedAt < open.startedAt);
+    if (!other) return;
+    const events = state.events;
+    let result = null;
+    try {
+      // Both are checked against the open recording's platforms and plan, so a change in setup is not read as one on the site.
+      const check = (r, list) => {
+        const run = buildRun(list, { site: r.site, startedAt: r.startedAt, providers: open.providers ?? null, labels: labelsFor(state.lang) });
+        return { run, ...analyze(run, { plan: open.plan?.plan ?? null, lang: state.lang }) };
+      };
+      const [mine, theirs] = [check(open, events), check(other, await getEvents(other.id))];
+      result = other.startedAt < open.startedAt ? compareRecordings(theirs, mine) : compareRecordings(mine, theirs);
+    } catch (err) {
+      console.error(err);
+    }
+    if (state.rec !== open.id) return;
+    state.diff = { rec: open.id, base: other.id, when: other.startedAt, result };
+    state.view = "findings";
+    $("main").scrollTop = 0;
     render();
   },
   async backToLatest() {
@@ -716,7 +753,7 @@ Object.assign(actions, {
   exportHtml() {
     const a = state.analysis?.result;
     if (!a) return;
-    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, lang: state.lang, site: state.recording.site }, { redacted: true }), "text/html");
+    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, gtm: state.recording.gtm?.container ?? null, lang: state.lang, site: state.recording.site }, { redacted: true }), "text/html");
   },
   async exportJson(id = state.rec) {
     const r = id === state.rec ? state.recording : await getRecording(id);

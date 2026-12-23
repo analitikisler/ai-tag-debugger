@@ -293,3 +293,26 @@ test("a request the site's policy refused is kept as a network call, not as a hi
   assert.equal(built.hits.length, 0);
   assert.deepEqual(built.network.map((c) => [c.provider, c.csp]), [["ga4", "connect-src"], ["meta", "default-src"]]);
 });
+
+test("a container export: read, slimmed, and named in the findings; a server container is refused", async () => {
+  const tag = { tagId: "1", name: "GA4 sign_up", type: "gaawe", parameter: [{ key: "eventName", value: "sign_up" }], firingTriggerId: ["2147479553"] };
+  const file = (extra) => JSON.stringify({ containerVersion: { container: { publicId: "GTM-X", usageContext: ["WEB"], ...extra }, tag: [tag] } });
+  const read = analyze.readContainer(file());
+  assert.deepEqual([read.id, read.tags], ["GTM-X", 1]);
+  assert.equal(analyze.readContainer(file({ usageContext: ["SERVER"] })).error, "gtmServer");
+  for (const bad of ["{", "null", '{"events":[]}', '{"containerVersion":{"tag":[null]}}']) assert.equal(analyze.readContainer(bad).error, "gtmInvalid", bad);
+  const named = (gtm) => analyze.analyze(run, { gtm }).findings.filter((f) => f.gtm?.length).map((f) => f.gtm[0].name);
+  assert.ok(named(read.container).includes("GA4 sign_up"));
+  assert.deepEqual(named(null), []);
+  assert.ok(!analyze.captureJson(run, { site: "https://shop.example", extensionVersion: "0" }).includes("GTM-X"), "the export stays out of capture.json");
+});
+
+test("two recordings compared: what stopped and which problems are new", () => {
+  const later = lib.buildRun(EVENTS.filter((e) => e.requestId !== "r2"), { site: "https://shop.example", startedAt: 1000 });
+  const both = [run, later].map((r) => ({ run: r, ...analyze.analyze(r) }));
+  const diff = analyze.compareRecordings(...both);
+  assert.deepEqual(diff.gone.map((e) => e.event), ["view_item", "scroll", "sign_up"]);
+  assert.ok(diff.gone.every((e) => e.visited));
+  assert.ok(diff.fixed.some((f) => f.check === "hit_failed"));
+  assert.deepEqual(analyze.compareRecordings(both[0], both[0]), { fixed: [], new: [], gone: [], added: [], params: [] });
+});

@@ -24,7 +24,7 @@ Kaydedilmeyen sayfaların içeriği, formlara yazılanlar, parolalar ve tarama g
 Tarayıcının kendi depolama alanında (IndexedDB ve `chrome.storage`), bilgisayarın üzerinde:
 
 - Her sitenin son 20 kaydı.
-- Ayarlar: dil, tema, her site için test edilen platformlar ve yüklenen ölçüm planı.
+- Ayarlar: dil, tema, her site için test edilen platformlar ve yüklenen ölçüm planı ile Tag Manager container dışa aktarımı. Container dışa aktarımı her kayıtla birlikte de saklanır; dışa aktarılan `capture.json` içinde yer almaz, `report.html` ise bulgularda etiketlerinin adını yazar.
 - Bağlanmayı seçtiğiniz sunucu container'ı (aşağıda): adresi ve yönetici anahtarı ya da önizleme bağlantısı.
 
 Hiçbir şey Google hesabıyla eşitlenmez. Bir kaydı kaldırmak (Baştan başla ya da Geçmiş) veya eklentiyi kaldırmak onu siler.

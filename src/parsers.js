@@ -431,6 +431,87 @@ export function parseHotjar(url) {
 }
 
 
+/**
+ * Reddit Pixel: alb.reddit.com/rp.gif with the pixel (id), the event and its metadata as m.*. A custom event
+ * carries its own name in m.customEventName. The pixel sends every field, empty when unset, so empty ones are left out.
+ * @returns {Hit[] | null}
+ */
+export function parseReddit(url) {
+  const u = new URL(url);
+  const q = u.searchParams;
+  if (u.hostname !== "alb.reddit.com" || u.pathname !== "/rp.gif" || !q.has("event")) return null;
+  const params = {};
+  for (const [from, to] of [["m.value", "value"], ["m.valueDecimal", "value"], ["m.currency", "currency"], ["m.transactionId", "transaction_id"], ["m.itemCount", "quantity"], ["m.products", "items"]]) {
+    if (q.get(from)) params[to] = q.get(from);
+  }
+  const eventId = q.get("m.conversionId") || undefined;
+  if (eventId) params.event_id = eventId;
+  const user = [...q].filter(([k, v]) => isUserDataKey(k) && v);
+  return [{ platform: "reddit", name: q.get("m.customEventName") || q.get("event") || "(unnamed)", id: q.get("id") || undefined, ...(eventId ? { eventId } : {}), params, ...(user.length ? { userFields: Object.fromEntries(user) } : {}), url }];
+}
+
+/** Taboola Pixel: trc.taboola.com/<account>/log/3/unip with the event name (en). @returns {Hit[] | null} */
+export function parseTaboola(url) {
+  const u = new URL(url);
+  const m = u.pathname.match(/^\/([^/]+)\/log\/3\/unip\/?$/);
+  if (!/^trc(-events)?\.taboola\.com$/.test(u.hostname) || !m || !u.searchParams.has("en")) return null;
+  const params = {};
+  for (const [from, to] of [["revenue", "value"], ["currency", "currency"], ["orderid", "transaction_id"], ["quantity", "quantity"]]) if (u.searchParams.get(from)) params[to] = u.searchParams.get(from);
+  return [{ platform: "taboola", name: u.searchParams.get("en") || "(unnamed)", id: m[1], params, url }];
+}
+
+/** Outbrain Pixel: tr.outbrain.com/unifiedPixel with the event name, order value, currency and order ID. @returns {Hit[] | null} */
+export function parseOutbrain(url) {
+  const u = new URL(url);
+  const q = u.searchParams;
+  if (u.hostname !== "tr.outbrain.com" || !/^\/unifiedPixel\/?$/i.test(u.pathname) || !q.has("name")) return null;
+  const params = {};
+  for (const [from, to] of [["orderValue", "value"], ["currency", "currency"], ["orderId", "transaction_id"], ["dl", "page_location"]]) if (q.get(from)) params[to] = q.get(from);
+  return [{ platform: "outbrain", name: q.get("name") || "(unnamed)", id: q.get("marketerId") || undefined, params, url }];
+}
+
+const YANDEX_HOST = /^mc\.(yandex\.[a-z.]+|webvisor\.(org|com))$/;
+
+/**
+ * Yandex Metrica: mc.yandex.ru/watch/<counter>. A goal's address is goal://<host>/<name>; ecommerce actions travel as
+ * JSON in site-info; browser-info holds flags as key:value pairs (pv is a page view, ln a link). The tag's other calls
+ * to the same path (visit parameters, session recording) are not events, so they are not hits.
+ * @returns {Hit[] | null}
+ */
+export function parseYandex(url, postData) {
+  const u = new URL(url);
+  const m = u.pathname.match(/^\/watch\/(\d+)(\/|$)/);
+  if (!YANDEX_HOST.test(u.hostname) || !m) return null;
+  const q = sentParams(u, postData);
+  const page = q.get("page-url") ?? "";
+  const hit = (name, params) => ({ platform: "yandex_metrica", name, id: m[1], params, url });
+  const goal = page.match(/^goal:\/\/[^/]*\/(.+)$/);
+  if (goal) {
+    let name = goal[1];
+    try { name = decodeURIComponent(name); } catch { /* kept as sent */ }
+    return [hit(name, {})];
+  }
+  const actions = [jsonOr(q.get("site-info") ?? "{}", {})?.__ym?.ecommerce ?? []].flat();
+  const hits = [];
+  for (const entry of actions) {
+    for (const [action, data] of Object.entries(entry && typeof entry === "object" ? entry : {})) {
+      if (!data || typeof data !== "object") continue;
+      const order = data.actionField ?? {};
+      const params = {};
+      if (order.revenue !== undefined) params.value = String(order.revenue);
+      if (entry.currencyCode) params.currency = String(entry.currencyCode);
+      if (order.id !== undefined) params.transaction_id = String(order.id);
+      if (Array.isArray(data.products)) params.items = JSON.stringify(data.products);
+      hits.push(hit(action, { ...params, ...(page ? { page_location: page } : {}) }));
+    }
+  }
+  if (hits.length) return hits;
+  const info = q.get("browser-info") ?? "";
+  const params = page ? { page_location: page } : {};
+  if (/(^|:)pv:1(:|$)/.test(info)) return [hit("pageview", params)];
+  return /(^|:)ln:1(:|$)/.test(info) ? [hit("link", params)] : null;
+}
+
 /** Returns normalized hits for a request, or null when it is not a tracking request. */
 export function parseTrackingRequest(url, postData) {
   let parsedUrl;
@@ -459,6 +540,7 @@ const OTHER_BEACONS = [
   [/^px\.ads\.linkedin\.com$/, /^\/(collect|wa)/],
   [/^ct\.pinterest\.com$/, /^\/(v3|user)/],
   [/^tr\.snapchat\.com$/, /^\//],
+  [YANDEX_HOST, /^\/(watch|webvisor|clmap)\//],
 ];
 
 /**
@@ -497,6 +579,10 @@ export const VENDORS = [
   { key: "piwik_pro", label: "Piwik PRO", path: /(^|\/)ppms\.php$/, parse: parsePiwikPro },
   { key: "clarity", label: "Microsoft Clarity", hosts: /(^|\.)clarity\.ms$/, parse: parseClarity },
   { key: "hotjar", label: "Hotjar", hosts: /(^|\.)hotjar\.(com|io)$/, parse: parseHotjar },
+  { key: "reddit", label: "Reddit", hosts: /(^|\.)(redditstatic\.com|alb\.reddit\.com|pixel-config\.reddit\.com)$/, parse: parseReddit },
+  { key: "taboola", label: "Taboola", hosts: /(^|\.)taboola\.com$/, parse: parseTaboola },
+  { key: "outbrain", label: "Outbrain", hosts: /(^|\.)(tr|amplify)\.outbrain\.com$/, parse: parseOutbrain },
+  { key: "yandex_metrica", label: "Yandex Metrica", hosts: YANDEX_HOST, parse: parseYandex },
   { key: "doubleclick", label: "DoubleClick" },
   { key: "adsense", label: "Google AdSense", hosts: /(^|\.)googlesyndication\.com$/ },
 ];

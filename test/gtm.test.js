@@ -174,3 +174,31 @@ test("a tag gets a chance on every push its trigger fires on, built-in initializ
   const variables = [{ name: "Kind", type: "v", parameter: [{ key: "name", value: "kind" }, { key: "setDefaultValue", value: "true" }, { key: "defaultValue", value: "b2c" }] }];
   assert.equal(evaluateTrigger(withDefault, [{ value: { event: "lead" } }], variables).fired, true);
 });
+
+test("each push names the tags it fired and the condition that stopped the others", async () => {
+  const { slimContainer, tagsByPush } = await import("../src/gtm.js");
+  const eq = (a, b) => ({ type: "EQUALS", parameter: [{ key: "arg0", value: a }, { key: "arg1", value: b }] });
+  const c = { containerVersion: {
+    customTemplate: [{ templateData: "x".repeat(1000) }],
+    container: { publicId: "GTM-X" },
+    tag: [
+      { tagId: "1", name: "Always", type: "gaawe", parameter: [{ key: "eventName", value: "lead" }], firingTriggerId: ["10"] },
+      { tagId: "2", name: "TR only", type: "gaawe", parameter: [{ key: "eventName", value: "lead" }], firingTriggerId: ["11"] },
+      { tagId: "3", name: "Paused", type: "gaawe", paused: true, parameter: [], firingTriggerId: ["10"] },
+      { tagId: "4", name: "Needs consent", type: "gaawe", parameter: [], firingTriggerId: ["10"], consentSettings: { consentStatus: "NEEDED", consentType: { list: [{ value: "ad_storage" }] } } },
+    ],
+    trigger: [
+      { triggerId: "10", name: "CE lead", type: "CUSTOM_EVENT", customEventFilter: [eq("{{_event}}", "lead")] },
+      { triggerId: "11", name: "CE lead TR", type: "CUSTOM_EVENT", customEventFilter: [eq("{{_event}}", "lead")], filter: [eq("{{DLV country}}", "TR")] },
+    ],
+    variable: [{ name: "DLV country", type: "v", parameter: [{ key: "name", value: "country" }, { key: "dataLayerVersion", value: "2" }] }],
+  } };
+  const pushes = [["consent", "default", { ad_storage: "denied" }], { event: "lead", country: "DE" }, { event: "other" }, { event: "lead", country: "TR" }].map((value) => ({ value }));
+  const got = tagsByPush(slimContainer(c), pushes);
+  assert.deepEqual([...got.keys()].sort(), [1, 3], "a push with nothing to do with a tag has no entry");
+  const at = (i) => Object.fromEntries(got.get(i).map((x) => [x.name, x.fired]));
+  assert.deepEqual(at(1), { Always: true, "TR only": false, Paused: false, "Needs consent": false });
+  assert.match(got.get(1).find((x) => x.name === "TR only").why, /country.*TR.*DE/);
+  assert.equal(at(3)["TR only"], true);
+  assert.ok(!JSON.stringify(slimContainer(c)).includes("xxxx"), "templates are not kept");
+});

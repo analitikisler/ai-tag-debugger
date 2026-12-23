@@ -15,6 +15,8 @@ const COOKIE_VENDORS = [
   [/^__kla_id$/, "klaviyo"],
   [/^_hj/, "hotjar"],
   [/^_clck|^_clsk/, "clarity"],
+  [/^_rdt_/, "reddit"],
+  [/^_ym_/, "yandex_metrica"],
 ];
 
 const hostOf = (url) => {

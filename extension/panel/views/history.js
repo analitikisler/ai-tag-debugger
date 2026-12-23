@@ -25,6 +25,7 @@ export function historyView() {
       s.score !== undefined && s.score !== null ? el("span", { class: `score-chip ${tone(r)}`, text: String(s.score) }) : el("span"),
       el("div", { class: "acts" },
         viewing ? null : button(h.open, () => actions.openRecording(r.id), {}),
+        state.recording && !state.live && !viewing && r.host === state.recording.host ? button(h.compare, () => actions.compareWith(r.id), {}) : null,
         button(h.report, () => actions.openReport(r.id), {}),
         button(h.export, () => actions.exportJson(r.id), {}),
         button(h.delete, () => {

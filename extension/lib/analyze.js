@@ -1,7 +1,8 @@
 // The checks and the report for one recording, with the same functions src/audit.js calls for a CLI run: checkRun,
 // annotateFindings, planCheck, computeMetrics and renderHtml. No model is called; the findings are deterministic.
 import { checkRun, planCheck, summarize, groupFindings } from "../core/checks.js";
-import { annotateFindings } from "../core/gtm.js";
+import { annotateFindings, slimContainer } from "../core/gtm.js";
+import { compareEvents, compareRuns } from "../core/compare.js";
 import { computeMetrics } from "../core/metrics.js";
 import { messages } from "../core/i18n.js";
 import { verdictHeadline, VERSION } from "../core/report-shared.js";
@@ -20,13 +21,36 @@ export function readPlan(text) {
   return { plan };
 }
 
+/** A Tag Manager container export as { id, tags, container } with only the parts the checks read, or an error message key. */
+export function readContainer(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { error: "gtmInvalid" };
+  }
+  const v = data?.containerVersion;
+  if (!Array.isArray(v?.tag) || v.tag.some((t) => !t || typeof t.type !== "string")) return { error: "gtmInvalid" };
+  if (v.container?.usageContext?.some((c) => /server/i.test(c))) return { error: "gtmServer" };
+  return { id: v.container?.publicId ?? null, tags: v.tag.length, container: slimContainer(data) };
+}
+
+/**
+ * Two recordings compared, the earlier first; each is { run, findings, planCheck } as analyze() gives them.
+ * Returns { fixed, new, gone, added, params }: the problems by check, and what the events did.
+ */
+export function compareRecordings(before, after) {
+  const { fixed, new: added } = compareRuns({ id: "", capture: { findings: before.findings } }, { findings: after.findings });
+  return { fixed, new: added, ...compareEvents(before.run, after.run) };
+}
+
 /**
  * Findings, counts, metrics and the verdict for a run, as { findings, counts, metrics, verdict, planCheck }.
- * plan: the measurement plan or null.
+ * plan: the measurement plan or null. gtm: a container export, whose tags the findings then name, or null.
  */
-export function analyze(run, { plan = null, lang = "en" } = {}) {
+export function analyze(run, { plan = null, gtm = null, lang = "en" } = {}) {
   const usedPlan = plan ?? { events: [] };
-  const findings = annotateFindings(checkRun(usedPlan, run, { lang }), null, [run], { lang });
+  const findings = annotateFindings(checkRun(usedPlan, run, { lang }), gtm, [run], { lang });
   const metrics = computeMetrics({ plan: usedPlan, runs: [run], findings });
   return {
     findings,
@@ -38,8 +62,8 @@ export function analyze(run, { plan = null, lang = "en" } = {}) {
 }
 
 /** The report object renderHtml takes, for one recording. */
-export function reportOf(run, { plan = null, lang = "en", site, generatedAt = new Date() }) {
-  const { findings, metrics, planCheck: check } = analyze(run, { plan, lang });
+export function reportOf(run, { plan = null, gtm = null, lang = "en", site, generatedAt = new Date() }) {
+  const { findings, metrics, planCheck: check } = analyze(run, { plan, gtm, lang });
   const host = (() => { try { return new URL(site).hostname; } catch { return String(site); } })();
   return {
     title: messages(lang).ui.title(host), site: host, ai: null,

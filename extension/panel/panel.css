@@ -44,6 +44,10 @@
   --p-klaviyo: #3d3d3d; --p-klaviyo-t: #ececec;
   --p-clarity: #5b4bd6; --p-clarity-t: #eeecfc;
   --p-hotjar: #c22a4a; --p-hotjar-t: #fde9ee;
+  --p-reddit: #c23600; --p-reddit-t: #fdebe4;
+  --p-taboola: #0046c4; --p-taboola-t: #e5edfd;
+  --p-outbrain: #a8480b; --p-outbrain-t: #fdeee3;
+  --p-yandex: #c42a10; --p-yandex-t: #fde9e5;
   --p-dl: #6d3fc0; --p-dl-t: #f1ebfb;
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 12px rgba(16,24,40,.08);
   --shadow-l: 0 12px 32px rgba(16,24,40,.22);
@@ -82,6 +86,10 @@
     --p-klaviyo: #d0d0d0; --p-klaviyo-t: #2a2a2a;
     --p-clarity: #a99cff; --p-clarity-t: #241f45;
     --p-hotjar: #ff7e98; --p-hotjar-t: #3a1720;
+    --p-reddit: #ff8a5c; --p-reddit-t: #3a1c10;
+    --p-taboola: #82adff; --p-taboola-t: #14233f;
+    --p-outbrain: #f59a5e; --p-outbrain-t: #38200f;
+    --p-yandex: #ff8672; --p-yandex-t: #3b1712;
     --p-dl: #b794f6; --p-dl-t: #2a1f40;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.35);
     --shadow-l: 0 12px 32px rgba(0,0,0,.6);
@@ -120,6 +128,10 @@
     --p-klaviyo: #d0d0d0; --p-klaviyo-t: #2a2a2a;
     --p-clarity: #a99cff; --p-clarity-t: #241f45;
     --p-hotjar: #ff7e98; --p-hotjar-t: #3a1720;
+    --p-reddit: #ff8a5c; --p-reddit-t: #3a1c10;
+    --p-taboola: #82adff; --p-taboola-t: #14233f;
+    --p-outbrain: #f59a5e; --p-outbrain-t: #38200f;
+    --p-yandex: #ff8672; --p-yandex-t: #3b1712;
     --p-dl: #b794f6; --p-dl-t: #2a1f40;
     --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.35);
     --shadow-l: 0 12px 32px rgba(0,0,0,.6);
@@ -550,6 +562,10 @@ table.items tr.iopen > td { background: var(--bg-sel); }
 .pb.klaviyo { color: var(--p-klaviyo); background: var(--p-klaviyo-t); } .sw.klaviyo { background: var(--p-klaviyo); } .ev.batch.klaviyo::before { background: var(--p-klaviyo); }
 .pb.clarity { color: var(--p-clarity); background: var(--p-clarity-t); } .sw.clarity { background: var(--p-clarity); } .ev.batch.clarity::before { background: var(--p-clarity); }
 .pb.hotjar { color: var(--p-hotjar); background: var(--p-hotjar-t); } .sw.hotjar { background: var(--p-hotjar); } .ev.batch.hotjar::before { background: var(--p-hotjar); }
+.pb.reddit { color: var(--p-reddit); background: var(--p-reddit-t); } .sw.reddit { background: var(--p-reddit); } .ev.batch.reddit::before { background: var(--p-reddit); }
+.pb.taboola { color: var(--p-taboola); background: var(--p-taboola-t); } .sw.taboola { background: var(--p-taboola); } .ev.batch.taboola::before { background: var(--p-taboola); }
+.pb.outbrain { color: var(--p-outbrain); background: var(--p-outbrain-t); } .sw.outbrain { background: var(--p-outbrain); } .ev.batch.outbrain::before { background: var(--p-outbrain); }
+.pb.yandex_metrica { color: var(--p-yandex); background: var(--p-yandex-t); } .sw.yandex_metrica { background: var(--p-yandex); } .ev.batch.yandex_metrica::before { background: var(--p-yandex); }
 .pb.dl { color: var(--p-dl); background: var(--p-dl-t); } .sw.dl { background: var(--p-dl); } .ev.batch.dl::before { background: var(--p-dl); }
 .pb.other { color: var(--fg-3); background: var(--bg-hover); } .sw.other { background: var(--fg-4); } .ev.batch.other::before { background: var(--fg-4); }
 
@@ -838,3 +854,16 @@ table.gcdt td.granted { color: var(--granted); } table.gcdt td.denied { color: v
 .sec-sub { padding: 6px 10px 2px; font-size: var(--fs-xs); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; border-top: 1px solid var(--line); }
 .aits-logo { display: inline-block; vertical-align: -2px; margin-right: 4px; border-radius: 2px; }
 .route .aits-logo { vertical-align: -1px; margin-right: 3px; }
+
+/* ============ Container tags and recording comparison ============ */
+.gtmtags { margin: 0; padding: 0; list-style: none; font-size: var(--fs-s); line-height: 17px; }
+.gtmtags li { padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.gtmtags li:first-child { border-top: 0; }
+.gtmtags .st { font-weight: 600; color: var(--fg-3); }
+.gtmtags .st.yes { color: var(--ok); }
+.gtmtags .st.no { color: var(--warning); }
+.gtmtags .why { display: block; color: var(--fg-2); }
+.diff { padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-s); }
+.diff .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.diff h4 { margin: 10px 0 2px; font: 600 var(--fs-s)/17px var(--font); }
+.diff ul { margin: 0; padding-left: 16px; color: var(--fg-2); line-height: 18px; overflow-wrap: anywhere; }

@@ -11,7 +11,7 @@ import { messageOutcomes, widgetSummaries, widgetsOf } from "./frames.js";
 
 const platformName = (p) => PROVIDERS[p] ?? p;
 // Ad pixels with no consent signal of their own: a hit before consent or after a reject is a problem whatever it says.
-export const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok", "pinterest", "snapchat", "x", "linkedin", "microsoft_ads", "criteo"]);
+export const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok", "pinterest", "snapchat", "x", "linkedin", "microsoft_ads", "criteo", "reddit", "taboola", "outbrain"]);
 export const GOOGLE_PLATFORMS = new Set(["ga4", "google_ads"]);
 
 /** Whether a happened before b: an earlier step, or the same step and an earlier time when both have one. */
@@ -26,7 +26,7 @@ const TRACKING_SIGNALS = CONSENT_SIGNALS;
 /** Whether a Google hit says it was sent with any of the tracking signals granted (from gcs, and gcd for the v2 ones). */
 const claimsGranted = (hit) => TRACKING_SIGNALS.some((k) => hit.consent?.[k] === "granted");
 // The analytics and ad cookies of the vendors the tag inventory names (COOKIE_VENDORS in inventory.js lists the same ones by vendor).
-export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_gac_.+|_fbp|_fbc|_ttp|_tt_.+|ttclid|_uet(sid|vid|msclkid)|MUID|_clck|_clsk|_hj.+|_pin_.+|_pinterest_.+|_scid|sc_at|_cto_.+|cto_.+|__kla_id|IDE|test_cookie|fr|li_.+|_li_.+|bcookie|lidc|UserMatchHistory|_dc_gtm_.+)$/;
+export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_gac_.+|_fbp|_fbc|_ttp|_tt_.+|ttclid|_uet(sid|vid|msclkid)|MUID|_clck|_clsk|_hj.+|_pin_.+|_pinterest_.+|_scid|sc_at|_cto_.+|cto_.+|__kla_id|_rdt_.+|_ym_.+|IDE|test_cookie|fr|li_.+|_li_.+|bcookie|lidc|UserMatchHistory|_dc_gtm_.+)$/;
 export const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
 
 /**
@@ -63,8 +63,8 @@ const SYNONYMS = {
   begincheckout: ["checkout", "initiatecheckout", "checkoutstart", "checkoutbegin"],
   addshippinginfo: ["checkoutshipping", "shippinginfo"],
   addpaymentinfo: ["checkoutpayment", "paymentinfo", "addpayment"],
-  // completepayment is TikTok's name for it.
-  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted", "completepayment"],
+  // completepayment is TikTok's name for it, make_purchase Taboola's.
+  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted", "completepayment", "makepurchase"],
 };
 const CANONICAL = new Map(Object.entries(SYNONYMS).flatMap(([c, list]) => list.map((a) => [a, c])));
 
@@ -191,6 +191,78 @@ export function itemsTotalMismatch(hit) {
   const near = (sum) => Math.abs(sum - value) <= 0.01 * hit.items.length + 1e-6;
   const extras = [0, shipping, tax, shipping + tax];
   return extras.some((x) => near(total + x) || near(total - discount + x)) ? null : Math.round(total * 100) / 100;
+}
+
+const PUSH_WINDOW = 10000; // GA4 holds a batch back for up to a few seconds before it sends it
+const orderedBefore = (a, b) => (a.t != null && b.t != null ? a.t <= b.t && b.t - a.t <= PUSH_WINDOW : a.step === b.step && (a.seq ?? 0) <= (b.seq ?? 0));
+
+/** The event a dataLayer push or gtag() call names with its GA4 ecommerce fields, or null when it carries none. */
+function ecommercePush(value) {
+  if (Array.isArray(value)) return value[0] === "event" && value[2] && typeof value[2] === "object" ? { event: value[1], data: value[2] } : null;
+  const data = value?.ecommerce;
+  return typeof value?.event === "string" && data && typeof data === "object" && !Array.isArray(data) ? { event: value.event, data } : null;
+}
+
+/**
+ * What a GA4 hit lost or changed on its way from the dataLayer: [{ param, pushed, sent }], sent undefined when it is
+ * gone. Several pushes of one event can precede a hit (three adds to the cart in one batch), so a field counts only
+ * when no push of that event agrees with the hit.
+ */
+export function pushDifferences(hit, pushes) {
+  if (hit.platform !== "ga4") return [];
+  const own = pushes.filter((p) => orderedBefore(p, hit)).map((p) => ecommercePush(p.value))
+    .filter((p) => p && canonicalEvent(p.event) === canonicalEvent(hit.name));
+  if (!own.length) return [];
+  const out = [];
+  for (const param of ["value", "currency", "transaction_id"]) {
+    const pushed = own.map((p) => p.data[param]);
+    // A push without the field could be this hit's, and then nothing was lost.
+    if (pushed.some((v) => v === undefined || v === null || v === "" || typeof v === "object")) continue;
+    const sent = hit.params?.[param] || undefined;
+    const same = (v) => String(v) === sent || (param === "value" && Number.isFinite(Number(v)) && Math.abs(Number(v) - Number(sent)) <= 0.005);
+    if (!pushed.some(same)) out.push({ param, pushed: String(pushed.at(-1)), sent });
+  }
+  const counts = own.map((p) => (Array.isArray(p.data.items) ? p.data.items.length : 0));
+  const sent = hit.items?.length ?? 0;
+  if (counts.every((n) => Math.min(n, GA4_LIMITS.items) > sent)) out.push({ param: "items", pushed: String(counts.at(-1)), sent: sent ? String(sent) : undefined });
+  return out;
+}
+
+const pathOfUrl = (url) => {
+  try { return new URL(url).pathname.replace(/(.)\/$/, "$1"); } catch { return null; }
+};
+const ROUTE_SETTLE = 2000;
+
+/**
+ * Route changes of a single-page app that GA4 did not follow: { routes, missing, stale }. missing: routes with no
+ * page_view; stale: routes whose page_view still named the page before, by address or title. Only a recording that
+ * marks routes (the Chrome extension's) has any, and only a property that sends page_view at all is judged.
+ */
+export function routePageViews(run) {
+  const steps = run.steps ?? [];
+  const views = run.hits.filter((h) => h.platform === "ga4" && canonicalEvent(h.name) === "pageview" && h.t != null);
+  const out = { routes: 0, missing: [], stale: [] };
+  if (!views.length) return out;
+  const pages = steps.filter((s) => s.action !== "manual");
+  const end = run.endedAt ?? Math.max(...[...run.hits, ...run.dataLayerLog, ...steps].map((x) => x.t ?? 0));
+  pages.forEach((s, i) => {
+    const before = pages[i - 1];
+    const until = pages[i + 1]?.t ?? end;
+    // A route right after a page load is the app tidying its address, and one left at once had no time to send.
+    if (s.action !== "route" || !before || s.t - before.t < 1000 || until - s.t < ROUTE_SETTLE) return;
+    out.routes += 1;
+    const path = pathOfUrl(s.url);
+    const own = views.filter((h) => h.t >= s.t && h.t < until);
+    // The next page's load can overtake a view GA4 held back; its address still says where it belongs.
+    const late = views.filter((h) => h.t >= until && h.t < until + 5000 && pathOfUrl(h.params?.page_location) === path);
+    const seen = [...own, ...late];
+    if (!seen.length) { out.missing.push({ step: s.index, path }); return; }
+    const sent = seen.map((h) => pathOfUrl(h.params?.page_location)).filter(Boolean);
+    if (sent.length && !sent.includes(path)) { out.stale.push({ step: s.index, path, what: "address", sent: sent[0] }); return; }
+    const titles = seen.map((h) => h.params?.page_title).filter(Boolean);
+    if (titles.length && s.title && before.title && s.title !== before.title && titles.every((x) => x === before.title)) out.stale.push({ step: s.index, path, what: "title", sent: before.title });
+  });
+  return out;
 }
 
 /** The page load a hit came from: GA4's page load id (_p) when it has one, else the page address. */
@@ -455,6 +527,23 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     // GA4 drops a repeated order from the same visitor, so there it is worth knowing rather than fixing first.
     reportPurchase(hit, "purchase_repeated", hit.platform === "ga4" ? "info" : "warning", d.purchaseRepeated(hit.platform, hit.name, paramOf(hit, "transaction_id"), stepLabel(sends[0].step), stepLabel(hit.step)));
   }
+
+  // Ecommerce data the page pushed and the GA4 tag did not pass on. A loss is a problem; a different value can be a
+  // choice made in the tag (tax taken off), so it is only worth knowing.
+  const pushSeen = new Set();
+  for (const hit of run.hits) {
+    const required = planEventFor(hit)?.required_params ?? [];
+    const diffs = pushDifferences(hit, run.dataLayerLog ?? []).filter((x) => x.sent !== undefined || !required.includes(x.param) || hasParam(hit, x.param));
+    const k = `${hit.id ?? ""}|${hit.name}|${diffs.map((x) => `${x.param}${x.sent === undefined}`).join(",")}`;
+    if (!diffs.length || pushSeen.has(k)) continue;
+    pushSeen.add(k);
+    const lost = diffs.some((x) => x.sent === undefined || x.param === "items");
+    findings.push({ ...base, severity: lost ? "warning" : "info", check: "push_not_sent", platform: "ga4", event: hit.name, step: stepLabel(hit.step), detail: d.pushNotSent(hit.name, diffs) });
+  }
+
+  const views = routePageViews(run);
+  if (views.missing.length) findings.push({ ...base, severity: "warning", check: "spa_page_view_missing", platform: "ga4", event: "page_view", step: stepLabel(views.missing[0].step), detail: d.spaPageViewMissing(views.missing.length, views.routes, [...new Set(views.missing.map((r) => r.path))]) });
+  if (views.stale.length) findings.push({ ...base, severity: "warning", check: "spa_page_view_stale", platform: "ga4", event: "page_view", step: stepLabel(views.stale[0].step), detail: d.spaPageViewStale(views.stale.length, views.routes, views.stale[0]) });
 
   // GA4's own rules for names and sizes, which it applies without saying so. Once per event, and once per run for the
   // page fields, which every event repeats.
@@ -884,7 +973,7 @@ export function groupFindings(findings) {
   return [...groups.values()].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 }
 
-const WRONG_VALUE_CHECKS = new Set(["purchase_value_invalid", "purchase_currency_invalid", "purchase_items_empty", "purchase_mismatch", "purchase_currency_missing", "purchase_id_missing", "purchase_total_mismatch"]);
+const WRONG_VALUE_CHECKS = new Set(["purchase_value_invalid", "purchase_currency_invalid", "purchase_items_empty", "purchase_mismatch", "purchase_currency_missing", "purchase_id_missing", "purchase_total_mismatch", "push_not_sent"]);
 export const PLAN_BUCKETS = ["implemented", "missing", "missing_params", "wrong_values", "unplanned", "not_checked"];
 
 /**

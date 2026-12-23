@@ -3,6 +3,7 @@ import { state, m, render, actions } from "../state.js";
 import { el, icon, button, copy, since, upper, renderSoon } from "../ui.js";
 import { fold } from "../model.js";
 import { redactPush } from "../../core/redact.js";
+import { tagsByPush } from "../../core/gtm.js";
 import { PROVIDERS } from "../../core/parsers.js";
 import { badge, stepBlock } from "./common.js";
 import { stepCollapsed, toggleStep, orderToggle } from "./events.js";
@@ -83,6 +84,30 @@ function firedLine(push, model) {
     button(t.showInEvents, () => actions.showRow(fired[0].key), { cls: "linkbtn" })));
 }
 
+// The container is evaluated over every push at once, so it is done once per model and language, not per open row.
+let tagCache = { model: null, lang: null, tags: null };
+function containerTagsOf(push, model) {
+  const container = state.recording?.gtm?.container;
+  if (!container) return [];
+  if (tagCache.model !== model || tagCache.lang !== state.lang) {
+    tagCache = { model, lang: state.lang, tags: tagsByPush(container, model.pushes.map((p) => ({ value: p.value, url: p.e.entry?.url ?? p.e.frameUrl })), state.lang) };
+  }
+  return tagCache.tags.get(push.index) ?? [];
+}
+
+function containerSection(push, model) {
+  const t = m().dataLayer;
+  const tags = containerTagsOf(push, model);
+  if (!tags.length) return null;
+  const rank = (x) => (x.fired === true ? 0 : x.fired === false ? 1 : 2);
+  return el("section", { class: "sec" },
+    el("div", { class: "sec-h" }, upper(t.gtmTags), el("span", { class: "c", text: String(tags.length) })),
+    el("ul", { class: "gtmtags" }, [...tags].sort((a, b) => rank(a) - rank(b)).map((x) => el("li", {},
+      el("b", { text: x.name }), " · ", el("span", { class: `st ${x.fired === true ? "yes" : x.fired === false ? "no" : ""}`, text: x.fired === true ? t.gtmFired : x.fired === false ? t.gtmNot : t.gtmUnknown }),
+      x.fired !== true && x.why ? el("span", { class: "why", text: x.why }) : null))),
+    el("p", { class: "small", text: t.gtmNote }));
+}
+
 function pushRow(push, step, model) {
   const t = m().dataLayer;
   const open = state.dl.open.has(push.key);
@@ -103,7 +128,8 @@ function pushRow(push, step, model) {
       el("div", { class: "sec-h" }, upper(t.pushTitle(push.index + 1)), el("span", { class: "c", text: kind }),
         el("span", { class: "r" }, button(t.copy, () => copy(JSON.stringify(v, null, 2)), { cls: "linkbtn" }))),
       el("pre", { class: "json" }, json(v, changedKeys(model, push))),
-      firedLine(push, model)));
+      firedLine(push, model)),
+    containerSection(push, model));
   return [row, detail];
 }
 

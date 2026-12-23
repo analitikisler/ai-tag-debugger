@@ -14,6 +14,17 @@ import { copyCore } from "./extension.js";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHOP = path.join(ROOT, "examples", "demo-shop");
 
+// A Tag Manager container export for the demo shop: one tag fires on the purchase, the other only in another currency.
+const equals = (a, b) => ({ type: "EQUALS", parameter: [{ key: "arg0", value: a }, { key: "arg1", value: b }] });
+const onPurchase = { type: "CUSTOM_EVENT", customEventFilter: [equals("{{_event}}", "purchase")] };
+const gaTag = (tagId, name, trigger) => ({ tagId, name, type: "gaawe", parameter: [{ key: "eventName", value: "purchase" }], firingTriggerId: [trigger] });
+const CONTAINER = { exportFormatVersion: 2, containerVersion: {
+  container: { publicId: "GTM-E2E", usageContext: ["WEB"] },
+  tag: [gaTag("1", "GA4 purchase", "10"), gaTag("2", "Purchase in USD only", "11")],
+  trigger: [{ triggerId: "10", name: "CE purchase", ...onPurchase }, { triggerId: "11", name: "CE purchase USD", ...onPurchase, filter: [equals("{{DLV currency}}", "USD")] }],
+  variable: [{ variableId: "1", name: "DLV currency", type: "v", parameter: [{ key: "name", value: "ecommerce.currency" }, { key: "dataLayerVersion", value: "2" }] }],
+} };
+
 // A stand-in for the ai tagging server: /g/collect keeps a trace of each hit, and the admin API answers with them in
 // the shape the real server uses (src/traces.rs there), behind the same bearer token check.
 const ADMIN_TOKEN = "e2e-admin-token";
@@ -182,6 +193,10 @@ try {
   await panel.waitForSelector("#record");
   await panel.setInputFiles("#planFile", path.join(ROOT, "examples", "measurement-plan.json"));
   await panel.waitForSelector(".file");
+  const gtmFile = path.join(work, "container.json");
+  await writeFile(gtmFile, JSON.stringify(CONTAINER));
+  await panel.setInputFiles("#gtmFile", gtmFile);
+  await panel.waitForFunction(() => document.querySelectorAll(".file").length === 2);
   await panel.click("#record");
   await panel.waitForSelector("#stop:not([hidden])");
 
@@ -231,6 +246,27 @@ try {
   // The sandbox's own policy applies on top of the report's, so it has to let the report's inlined fonts load too.
   const faces = await frame.evaluate(async () => (await Promise.all(["16px Gabarito", "16px 'Azeret Mono'"].map((f) => document.fonts.load(f)))).map((list) => list.map((x) => x.status)));
   assert.deepEqual(faces, [["loaded"], ["loaded"]], "the report's fonts load in the sandbox");
+  // The container export: the purchase push says which tag it fired and which condition stopped the other.
+  await panel.click('[data-tab="dataLayer"]');
+  await panel.locator(".dl", { hasText: /^#\d+purchase/ }).last().click();
+  await panel.waitForSelector(".gtmtags li");
+  const tags = await panel.locator(".gtmtags li").allInnerTexts();
+  assert.match(tags.join("\n"), /GA4 purchase · should have fired/);
+  assert.match(tags.join("\n"), /Purchase in USD only · did not fire\s+.*ecommerce\.currency/);
+
+  // A second, shorter recording compared with the first: the home page was opened again, the thank-you page was not.
+  await panel.click("#startOver");
+  await panel.click("#resetGo");
+  await panel.waitForSelector("#record");
+  await shop.goto(`${base}/`);
+  await panel.click("#record");
+  await panel.waitForSelector("#stop:not([hidden])");
+  await shop.waitForLoadState("load");
+  await shop.waitForTimeout(1000);
+  await panel.click("#stop");
+  await panel.click("#diffStart");
+  const diff = await panel.innerText("#diff");
+  assert.match(diff, /Not seen: the page was not opened this time[\s\S]*GA4 purchase/);
   assert.deepEqual(errors, [], "no errors in the panel");
   // Recording starts with a reload: the page being left still sends its goodbye hit (load 1), which belongs to the
   // visit before the recording, so it must not be recorded; the reloaded page's own hit (load 2) must be.

@@ -39,6 +39,10 @@ const PLATFORM_ART = {
   adobe: '<path d="M0 2h8.5L0 22zM24 2h-8.5L24 22zM12 9l5.5 13h-3.6l-1.7-4.2H8.9z" fill="#EB1000"/>',
   matomo: '<path d="M6 18l6-9 6 9" fill="none" stroke="#3152A0" stroke-width="2"/><circle cx="6" cy="18" r="3" fill="#95C748"/><circle cx="12" cy="9" r="3" fill="#3152A0"/><circle cx="18" cy="18" r="3" fill="#3152A0"/>',
   piwik_pro: '<rect width="24" height="24" rx="5" fill="#0C2D5B"/><path d="M8 18V6h5a3.5 3.5 0 010 7H8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  reddit: '<circle cx="12" cy="12" r="12" fill="#FF4500"/><ellipse cx="12" cy="13.6" rx="7" ry="5" fill="#fff"/><circle cx="9.3" cy="13" r="1.3" fill="#FF4500"/><circle cx="14.7" cy="13" r="1.3" fill="#FF4500"/><path d="M12 8.6l1-4 3 .8" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>',
+  taboola: '<rect width="24" height="24" rx="5" fill="#0056F1"/><path d="M6 7h12M12 7v11" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>',
+  outbrain: '<rect width="24" height="24" rx="5" fill="#EE6513"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="#fff" stroke-width="2.8"/>',
+  yandex_metrica: '<rect width="24" height="24" rx="5" fill="#FC3F1D"/><path d="M7.5 5.5L12 13v5.5M16.5 5.5L12 13" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>',
   clarity: '<rect width="24" height="24" rx="5" fill="#0078D4"/><path d="M12 5a7 7 0 100 14M12 9a3 3 0 100 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
 };
 

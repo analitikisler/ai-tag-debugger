@@ -288,6 +288,7 @@ export function buildRun(events, info) {
     skipped,
     bodyBudgetStep,
     startedAt: info.startedAt ?? steps[0]?.t ?? Date.now(),
+    endedAt: sorted.at(-1)?.t ?? steps[0]?.t ?? Date.now(),
     pageErrors,
     landing: null,
     source: "extension",

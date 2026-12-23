@@ -19,41 +19,56 @@ function pick(key) {
   }, el("span", { class: "bx" }, on ? icon("check") : null), platformName(key), detected ? el("span", { class: "det", text: m().setup.onPage }) : null);
 }
 
-function planSection() {
+/** A section that takes one optional file: what it holds once loaded, or a place to drop or choose it. */
+function fileSection({ n, title, id, loaded, card, drop, help, error, onFile, onRemove }) {
   const t = m().setup;
-  const input = el("input", { id: "planFile", type: "file", accept: ".json,application/json", hidden: true, onchange: async (e) => {
+  const input = el("input", { id, type: "file", accept: ".json,application/json", hidden: true, onchange: async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) await actions.loadPlanFile(file);
+    if (file) await onFile(file);
   } });
-  const plan = state.setup.plan;
+  const choose = (cls, text) => el("label", { class: cls, for: id, tabindex: "0", text, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } });
   let body;
-  if (plan) {
+  if (loaded) {
     body = el("div", { class: "file" },
       el("span", { class: "ficon" }, icon("file")),
-      el("div", { class: "fn" }, el("b", { text: plan.name }), el("span", { class: "small", text: t.planCard(plan.plan.events.length) })),
-      el("label", { class: "btn ghost", for: "planFile", tabindex: "0", text: t.change, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } }),
-      button("", () => actions.removePlan(), { cls: "btn ghost icon", ico: "x", title: t.remove }));
+      el("div", { class: "fn" }, el("b", { text: loaded.name }), el("span", { class: "small", text: card })),
+      choose("btn ghost", t.change),
+      button("", onRemove, { cls: "btn ghost icon", ico: "x", title: t.remove }));
     body.lastChild.setAttribute("aria-label", t.remove);
   } else {
     body = el("div", { class: "drop" },
       el("span", { class: "ficon", style: { color: "var(--fg-3)" } }, icon("file", "l")),
-      el("span", { class: "small", style: { flex: 1 }, text: t.drop }),
-      el("label", { class: "btn", for: "planFile", tabindex: "0", text: t.chooseFile, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } }));
+      el("span", { class: "small", style: { flex: 1 }, text: drop }),
+      choose("btn", t.chooseFile));
     body.addEventListener("dragover", (e) => { e.preventDefault(); body.classList.add("over"); });
     body.addEventListener("dragleave", () => body.classList.remove("over"));
     body.addEventListener("drop", async (e) => {
       e.preventDefault();
       body.classList.remove("over");
       const file = e.dataTransfer?.files?.[0];
-      if (file) await actions.loadPlanFile(file);
+      if (file) await onFile(file);
     });
   }
   return el("section", { class: "setup-sec" },
-    el("h2", { class: "h3" }, `2 · ${t.q2} `, el("span", { style: { textTransform: "none", letterSpacing: 0, fontWeight: 400, color: "var(--fg-3)" }, text: t.optional })),
+    el("h2", { class: "h3" }, `${n} · ${title} `, el("span", { style: { textTransform: "none", letterSpacing: 0, fontWeight: 400, color: "var(--fg-3)" }, text: t.optional })),
     input, body,
-    state.setup.planError ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: m()[state.setup.planError] ?? state.setup.planError })) : null,
-    el("p", { class: "small", style: { marginTop: "8px" }, text: t.planHelp }));
+    error ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: m()[error] ?? error })) : null,
+    el("p", { class: "small", style: { marginTop: "8px" }, text: help }));
+}
+
+function planSection() {
+  const t = m().setup;
+  const { plan, planError } = state.setup;
+  return fileSection({ n: 2, title: t.q2, id: "planFile", loaded: plan, card: plan && t.planCard(plan.plan.events.length), drop: t.drop, help: t.planHelp, error: planError,
+    onFile: (f) => actions.loadPlanFile(f), onRemove: () => actions.removePlan() });
+}
+
+function containerSection() {
+  const t = m().setup;
+  const { gtm, gtmError } = state.setup;
+  return fileSection({ n: 3, title: t.gtmTitle, id: "gtmFile", loaded: gtm, card: gtm && t.gtmCard(gtm.id, gtm.tags), drop: t.gtmDrop, help: t.gtmHelp, error: gtmError,
+    onFile: (f) => actions.loadContainerFile(f), onRemove: () => actions.removeContainer() });
 }
 
 /**
@@ -64,7 +79,7 @@ function serverSection() {
   const t = m().server;
   const s = state.setup;
   const open = () => { state.layer = { kind: "server" }; render(); };
-  const head = el("h2", { class: "h3" }, `3 · ${t.setupTitle} `, el("span", { style: { textTransform: "none", letterSpacing: 0, fontWeight: 400, color: "var(--fg-3)" }, text: m().setup.optional }));
+  const head = el("h2", { class: "h3" }, `4 · ${t.setupTitle} `, el("span", { style: { textTransform: "none", letterSpacing: 0, fontWeight: 400, color: "var(--fg-3)" }, text: m().setup.optional }));
   let body;
   const found = previewForSite(state.previews ?? [], s.host, siteOf);
   if (state.serverUrl) {
@@ -114,6 +129,6 @@ export function setupView() {
     option("optClear", t.clear, t.clearHelp, s.clear, (v) => actions.setOption("clear", v)));
   const start = el("button", { id: "record", class: "btn rec lg block", type: "button", disabled: !s.platforms.length, onclick: () => actions.start() },
     el("span", { class: "dotw" }), t.start, el("span", { class: "kbd", text: "Alt R" }));
-  return el("div", { class: "setup" }, denied, platforms, planSection(), serverSection(), options,
+  return el("div", { class: "setup" }, denied, platforms, planSection(), containerSection(), serverSection(), options,
     el("div", { class: "cta" }, start, el("p", { class: "small summary-line", text: t.summary(s.platforms.length, s.plan ? s.plan.plan.events.length : null) })));
 }

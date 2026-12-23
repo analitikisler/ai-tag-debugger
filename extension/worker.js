@@ -540,8 +540,8 @@ async function start(tabId, url, providers = null, { reload = true, clearCookies
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const host = u.hostname.replace(/^www\./, "");
   const rec = `${host}/${stamp}`;
-  const { plans = {} } = await chrome.storage.local.get("plans");
-  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null });
+  const { plans = {}, containers = {} } = await chrome.storage.local.get(["plans", "containers"]);
+  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null });
   await prune(host);
   // With a reload the recording starts when the new page commits (see arm); without one it starts now.
   const server = await connectServer(rec, host).catch(() => null);

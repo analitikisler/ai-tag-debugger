@@ -24,7 +24,7 @@ It does not read the contents of pages you are not recording, form fields you ty
 In your browser's own storage (IndexedDB and `chrome.storage`), on your computer:
 
 - The last 20 recordings of each site.
-- Your settings: language, theme, the platforms you test and the measurement plan you load for each site.
+- Your settings: language, theme, the platforms you test and the measurement plan and Tag Manager container export you load for each site. The container export is also kept with each recording, and is not part of the exported `capture.json`; `report.html` names its tags in the findings.
 - A server container you choose to connect, below: its address and its admin token or preview link.
 
 Nothing is synchronised to your Google account. Removing a recording (Start over, or History), or removing the extension, deletes it.
