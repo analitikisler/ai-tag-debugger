@@ -50,7 +50,7 @@ export function readPublished(script) {
 const LISTENERS = new Set(["cl", "lcl", "fsl", "hl", "jel", "sdl", "evl", "tl", "ytl", "tg"]);
 export const isListener = (tag) => LISTENERS.has(String(tag?.function ?? "").replace(/^__/, ""));
 
-const GLOBALS = { fbq: "meta", _fbq: "meta", ttq: "tiktok", rdt: "reddit", _tfa: "taboola", obapi: "outbrain", ym: "yandex_metrica", hj: "hotjar", clarity: "clarity", uetq: "microsoft_ads", pintrk: "pinterest", snaptr: "snapchat", twq: "x", lintrk: "linkedin" };
+const GLOBALS = { fbq: "meta", _fbq: "meta", ttq: "tiktok", rdt: "reddit", _tfa: "taboola", obapi: "outbrain", amzn: "amazon_ads", ym: "yandex_metrica", hj: "hotjar", clarity: "clarity", uetq: "microsoft_ads", pintrk: "pinterest", snaptr: "snapchat", twq: "x", lintrk: "linkedin" };
 const URL_NAMES = { URL: "Page URL", PATH: "Page Path", HOST: "Page Hostname" };
 const EVENT_TYPES = Object.fromEntries([...Object.entries(PAGE_ACTION_EVENTS), ...Object.entries(PAGE_EVENTS)].map(([type, event]) => [event, type]));
 const OPS = new Set(["_eq", "_cn", "_sw", "_ew", "_re", "_lt", "_le", "_gt", "_ge"]);

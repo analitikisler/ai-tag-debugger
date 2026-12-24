@@ -460,6 +460,20 @@ export function parseTaboola(url) {
   return [{ platform: "taboola", name: u.searchParams.get("en") || "(unnamed)", id: m[1], params, url }];
 }
 
+/**
+ * Amazon Ad Tag (amzn.js): one GET per event to a regional /iu3 with the tag ID (pid), the event and its attributes.
+ * The names were read off the requests amzn.js itself makes, December 2026.
+ * @returns {Hit[] | null}
+ */
+export function parseAmazonAds(url) {
+  const u = new URL(url);
+  const q = u.searchParams;
+  if (!/^(s|aax-(eu|fe))\.amazon-adsystem\.com$/.test(u.hostname) || !/^\/(s\/)?iu3\/?$/.test(u.pathname) || !q.has("pid") || !q.has("event")) return null;
+  const params = {};
+  for (const [from, to] of [["value", "value"], ["currencyCode", "currency"], ["unitsSold", "quantity"], ["eventId", "event_id"]]) if (q.get(from)) params[to] = q.get(from);
+  return [{ platform: "amazon_ads", name: q.get("event") || "(unnamed)", id: q.get("pid"), ...(params.event_id ? { eventId: params.event_id } : {}), params, url }];
+}
+
 /** Outbrain Pixel: tr.outbrain.com/unifiedPixel with the event name, order value, currency and order ID. @returns {Hit[] | null} */
 export function parseOutbrain(url) {
   const u = new URL(url);
@@ -541,6 +555,7 @@ const OTHER_BEACONS = [
   [/^ct\.pinterest\.com$/, /^\/(v3|user)/],
   [/^tr\.snapchat\.com$/, /^\//],
   [YANDEX_HOST, /^\/(watch|webvisor|clmap)\//],
+  [/^tk\.amazon-adsystem\.com$/, /^\/envelope/], // the hashed customer data of the Amazon Ad Tag
 ];
 
 /**
@@ -583,6 +598,7 @@ export const VENDORS = [
   { key: "insider", label: "Insider", hosts: /(^|\.)useinsider\.com$/ },
   { key: "reddit", label: "Reddit", hosts: /(^|\.)(redditstatic\.com|alb\.reddit\.com|pixel-config\.reddit\.com)$/, parse: parseReddit },
   { key: "taboola", label: "Taboola", hosts: /(^|\.)taboola\.com$/, parse: parseTaboola },
+  { key: "amazon_ads", label: "Amazon Ads", hosts: /(^|\.)amazon-adsystem\.com$/, parse: parseAmazonAds },
   { key: "outbrain", label: "Outbrain", hosts: /(^|\.)(tr|amplify)\.outbrain\.com$/, parse: parseOutbrain },
   { key: "yandex_metrica", label: "Yandex Metrica", hosts: YANDEX_HOST, parse: parseYandex },
   { key: "doubleclick", label: "DoubleClick" },

@@ -40,6 +40,8 @@ export const COLLECTION_PATTERNS = [
   at(`${SUB}hotjar\\.(com|io)`, "/api/v\\d+/client/sites/\\d+/[a-z-]+"),
   at("alb\\.reddit\\.com", "/rp\\.gif\\?([^#]*&)?event="),
   at("trc(-events)?\\.taboola\\.com", "/[^/?#]+/log/3/unip/?\\?([^#]*&)?en="),
+  at("(s|aax-(eu|fe))\\.amazon-adsystem\\.com", "/(s/)?iu3/?\\?([^#]*&)?event="),
+  at("tk\\.amazon-adsystem\\.com", "/envelope"),
   at("tr\\.outbrain\\.com", "/unifiedpixel/?\\?([^#]*&)?name="),
   at(`mc\\.(yandex\\.[a-z.]+|webvisor\\.(org|com))`, "/(watch|webvisor|clmap)/"),
 ];

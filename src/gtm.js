@@ -44,6 +44,7 @@ function tagPlatform(tag, p) {
   if (/\brdt\(|reddit/.test(text)) return "reddit";
   if (/\b_tfa\b|taboola/.test(text)) return "taboola";
   if (/\bobapi\(|outbrain/.test(text)) return "outbrain";
+  if (/\bamzn\(|amazon ad/.test(text)) return "amazon_ads";
   if (/\bym\(|yandex/.test(text)) return "yandex_metrica";
   return null;
 }
@@ -56,7 +57,7 @@ function tagEvents(tag, p) {
   if (tag.type === "awct") names.push(p.conversionLabel && !p.conversionLabel.includes("{{") ? `conversion:${p.conversionLabel}` : "conversion");
   if (tag.type === "baut" && p.eventType === "PAGE_LOAD") return ["pageLoad"];
   for (const m of String(p.html ?? "").matchAll(/(?:fbq|ttq)\s*(?:\(\s*['"](?:track|trackCustom)['"]\s*,|\.track\s*\()\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
-  for (const m of String(p.html ?? "").matchAll(/(?:\b(?:rdt|obApi)\s*\(\s*['"]track['"]|\bym\s*\(\s*\d+\s*,\s*['"]reachGoal['"])\s*,\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
+  for (const m of String(p.html ?? "").matchAll(/(?:\b(?:rdt|obApi)\s*\(\s*['"]track['"]|\bamzn\s*\(\s*['"]trackEvent['"]|\bym\s*\(\s*\d+\s*,\s*['"]reachGoal['"])\s*,\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
   if (/fbq\s*\(\s*['"]init['"]/.test(p.html ?? "") || /ttq\.page\s*\(/.test(p.html ?? "")) names.push("PageView", "Pageview");
   return names;
 }

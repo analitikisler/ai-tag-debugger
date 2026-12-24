@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isCollectionEndpoint, parseTrackingRequest, providerOf } from "../src/parsers.js";
 import { redactUrl } from "../src/redact.js";
+import { canonicalEvent } from "../src/checks.js";
 
 const parse = (url, body = null) => parseTrackingRequest(url, body);
 const brief = (hits) => hits.map(({ platform, name, id, params }) => ({ platform, name, id, params }));
@@ -22,6 +23,17 @@ test("Taboola and Outbrain: event name, account and order values", () => {
   assert.deepEqual(brief(parse("https://trc.taboola.com/123456/log/3/unip?en=make_purchase&revenue=20&currency=TRY&orderid=T1")), [{ platform: "taboola", name: "make_purchase", id: "123456", params: { value: "20", currency: "TRY", transaction_id: "T1" } }]);
   assert.equal(parse("https://trc.taboola.com/shop/trc/3/json?x=1"), null, "a content widget is not a pixel event");
   assert.deepEqual(brief(parse("https://tr.outbrain.com/unifiedPixel?marketerId=00ab&name=Purchase&orderValue=4.99&orderId=T1&currency=GBP&dl=https%3A%2F%2Fshop.test%2F")), [{ platform: "outbrain", name: "Purchase", id: "00ab", params: { value: "4.99", currency: "GBP", transaction_id: "T1", page_location: "https://shop.test/" } }]);
+});
+
+test("Amazon Ads: the requests amzn.js makes, in each region", () => {
+  const pid = "11111111-2222-4333-8444-555555555555";
+  const [buy] = parse(`https://aax-eu.amazon-adsystem.com/s/iu3?pid=${pid}&event=Off-AmazonPurchases&value=12.5&currencyCode=EUR&unitsSold=2&clientDedupeId=T-1&brand=x&ts=1798127830375&eventId=T-1&eventSource=amzn.js&uuid=d4af9bd4&asioo=0`);
+  assert.deepEqual(brief([buy]), [{ platform: "amazon_ads", name: "Off-AmazonPurchases", id: pid, params: { value: "12.5", currency: "EUR", quantity: "2", event_id: "T-1" } }]);
+  assert.equal(buy.eventId, "T-1");
+  assert.equal(canonicalEvent(buy.name), "purchase");
+  assert.equal(parse(`https://s.amazon-adsystem.com/iu3?pid=${pid}&event=PageView`)[0].name, "PageView");
+  assert.equal(parse("https://s.amazon-adsystem.com/iu3?d=forester-did"), null, "a request with no tag event is no hit");
+  assert.equal(parse("https://c.amazon-adsystem.com/aat/amzn.js"), null);
 });
 
 test("Yandex Metrica: page views, goals and ecommerce; other calls are answered but are no hits", () => {

@@ -60,6 +60,9 @@ https://in.hotjar.com/api/v2/client/sites/123/visit-data
 https://alb.reddit.com/rp.gif?ts=1&id=t2_1&event=PageVisit
 https://trc.taboola.com/123/log/3/unip?en=page_view
 https://trc-events.taboola.com/123/log/3/unip?x=1&en=purchase
+https://s.amazon-adsystem.com/iu3?pid=1&event=PageView
+https://aax-eu.amazon-adsystem.com/s/iu3?pid=1&event=PageView&ts=1
+https://tk.amazon-adsystem.com/envelope
 https://tr.outbrain.com/unifiedPixel?marketerId=1&name=PAGE_VIEW
 https://mc.yandex.ru/watch/123?page-url=a
 https://mc.yandex.com/watch/123/1?page-url=a
@@ -87,6 +90,7 @@ https://static.hotjar.com/c/hotjar-123.js
 https://www.redditstatic.com/ads/pixel.js
 https://cdn.taboola.com/libtrc/unip/1/tfa.js
 https://amplify.outbrain.com/cp/obtp.js
+https://c.amazon-adsystem.com/aat/amzn.js
 https://mc.yandex.ru/metrika/tag.js
 https://static.klaviyo.com/onsite/js/klaviyo.js
 https://notgoogle-analytics.com/x`.split("\n");

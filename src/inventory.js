@@ -16,6 +16,7 @@ const COOKIE_VENDORS = [
   [/^_hj/, "hotjar"],
   [/^_clck|^_clsk/, "clarity"],
   [/^_rdt_/, "reddit"],
+  [/^(aatToken|amznAref)$/, "amazon_ads"],
   [/^_ym_/, "yandex_metrica"],
 ];
 

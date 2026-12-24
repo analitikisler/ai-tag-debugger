@@ -11,7 +11,7 @@ import { messageOutcomes, widgetSummaries, widgetsOf } from "./frames.js";
 
 const platformName = (p) => PROVIDERS[p] ?? p;
 // Ad pixels with no consent signal of their own: a hit before consent or after a reject is a problem whatever it says.
-export const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok", "pinterest", "snapchat", "x", "linkedin", "microsoft_ads", "criteo", "reddit", "taboola", "outbrain"]);
+export const NON_GOOGLE_AD_PLATFORMS = new Set(["meta", "tiktok", "pinterest", "snapchat", "x", "linkedin", "microsoft_ads", "criteo", "reddit", "taboola", "outbrain", "amazon_ads"]);
 export const GOOGLE_PLATFORMS = new Set(["ga4", "google_ads"]);
 
 /** Whether a happened before b: an earlier step, or the same step and an earlier time when both have one. */
@@ -26,7 +26,7 @@ const TRACKING_SIGNALS = CONSENT_SIGNALS;
 /** Whether a Google hit says it was sent with any of the tracking signals granted (from gcs, and gcd for the v2 ones). */
 const claimsGranted = (hit) => TRACKING_SIGNALS.some((k) => hit.consent?.[k] === "granted");
 // The analytics and ad cookies of the vendors the tag inventory names (COOKIE_VENDORS in inventory.js lists the same ones by vendor).
-export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_gac_.+|_fbp|_fbc|_ttp|_tt_.+|ttclid|_uet(sid|vid|msclkid)|MUID|_clck|_clsk|_hj.+|_pin_.+|_pinterest_.+|_scid|sc_at|_cto_.+|cto_.+|__kla_id|_rdt_.+|_ym_.+|IDE|test_cookie|fr|li_.+|_li_.+|bcookie|lidc|UserMatchHistory|_dc_gtm_.+)$/;
+export const TRACKING_COOKIE = /^(_ga(_.+)?|_gid|_gat(_.+)?|_gcl_.+|_gac_.+|_fbp|_fbc|_ttp|_tt_.+|ttclid|_uet(sid|vid|msclkid)|MUID|_clck|_clsk|_hj.+|_pin_.+|_pinterest_.+|_scid|sc_at|_cto_.+|cto_.+|__kla_id|_rdt_.+|aatToken|amznAref|_ym_.+|IDE|test_cookie|fr|li_.+|_li_.+|bcookie|lidc|UserMatchHistory|_dc_gtm_.+)$/;
 export const SEVERITY_ORDER = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
 
 /**
@@ -57,14 +57,14 @@ const key = (platform, name) => `${platform}:${name}`;
 const SYNONYMS = {
   viewitem: ["productview", "productdetail", "productdetails", "detail", "viewproduct", "viewcontent"],
   viewitemlist: ["productlist", "viewproductlist", "productimpressions", "viewcollection", "viewcategory"],
-  addtocart: ["add", "addtobasket", "addtobag", "cartadd"],
+  addtocart: ["add", "addtobasket", "addtoshoppingcart", "addtobag", "cartadd"],
   removefromcart: ["remove", "removefrombasket", "removefrombag", "cartremove"],
   viewcart: ["cartview", "viewbasket", "viewbag"],
   begincheckout: ["checkout", "initiatecheckout", "checkoutstart", "checkoutbegin"],
   addshippinginfo: ["checkoutshipping", "shippinginfo"],
   addpaymentinfo: ["checkoutpayment", "paymentinfo", "addpayment"],
-  // completepayment is TikTok's name for it, make_purchase Taboola's.
-  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted", "completepayment", "makepurchase"],
+  // completepayment is TikTok's name for it, make_purchase Taboola's, Off-AmazonPurchases Amazon's.
+  purchase: ["transaction", "ordercomplete", "ordercompleted", "orderconfirmation", "checkoutcomplete", "checkoutcompleted", "completepayment", "makepurchase", "offamazonpurchases"],
 };
 const CANONICAL = new Map(Object.entries(SYNONYMS).flatMap(([c, list]) => list.map((a) => [a, c])));
 

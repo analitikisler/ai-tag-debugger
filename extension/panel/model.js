@@ -14,7 +14,7 @@ const pathname = (href) => {
 /** Platforms the setup offers, in its order and groups. DoubleClick and AdSense are recorded but never offered. */
 export const PLATFORM_GROUPS = [
   ["analytics", ["ga4", "adobe", "matomo", "piwik_pro", "yandex_metrica"]],
-  ["advertising", ["google_ads", "meta", "tiktok", "microsoft_ads", "linkedin", "pinterest", "snapchat", "x", "criteo", "reddit", "taboola", "outbrain"]],
+  ["advertising", ["google_ads", "meta", "tiktok", "microsoft_ads", "linkedin", "pinterest", "snapchat", "x", "criteo", "reddit", "taboola", "outbrain", "amazon_ads"]],
   ["behaviour", ["clarity", "hotjar", "klaviyo"]],
 ];
 export const OFFERED = PLATFORM_GROUPS.flatMap(([, keys]) => keys);
@@ -23,7 +23,7 @@ export const BADGE = {
   ga4: "GA4", google_ads: "G Ads", meta: "Meta", tiktok: "TikTok", adobe: "Adobe", matomo: "Matomo", piwik_pro: "Piwik",
   linkedin: "LinkedIn", microsoft_ads: "MS Ads", pinterest: "Pinterest", snapchat: "Snap", x: "X", criteo: "Criteo",
   klaviyo: "Klaviyo", clarity: "Clarity", hotjar: "Hotjar",
-  reddit: "Reddit", taboola: "Taboola", outbrain: "Outbrain", yandex_metrica: "Yandex",
+  reddit: "Reddit", taboola: "Taboola", outbrain: "Outbrain", amazon_ads: "Amazon", yandex_metrica: "Yandex",
 };
 /** GA4 events GA4 sends by itself next to another one; shown muted, since nobody tagged them. */
 const AUTO = new Set(["user_engagement", "scroll"]);

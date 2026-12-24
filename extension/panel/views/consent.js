@@ -122,6 +122,7 @@ function owner(name) {
   if (/^_cl[ck]|^_clsk/.test(name)) return "clarity";
   if (/^_hj/.test(name)) return "hotjar";
   if (/^_rdt_/.test(name)) return "reddit";
+  if (/^(aatToken|amznAref)$/.test(name)) return "amazon_ads";
   if (/^_ym_/.test(name)) return "yandex_metrica";
   if (/^_uet/.test(name)) return "microsoft_ads";
   if (/^_pin/.test(name)) return "pinterest";
