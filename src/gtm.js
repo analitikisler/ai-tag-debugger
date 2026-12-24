@@ -12,10 +12,10 @@ const BUILT_IN_TRIGGERS = {
   2147479572: { name: "Consent Initialization - All Pages", type: "CONSENT_INIT" },
 };
 // The dataLayer events GTM raises for page triggers; the init script records them like any push.
-const PAGE_EVENTS = { PAGEVIEW: "gtm.js", DOM_READY: "gtm.dom", WINDOW_LOADED: "gtm.load", INIT: "gtm.init", CONSENT_INIT: "gtm.init_consent" };
+export const PAGE_EVENTS = { PAGEVIEW: "gtm.js", DOM_READY: "gtm.dom", WINDOW_LOADED: "gtm.load", INIT: "gtm.init", CONSENT_INIT: "gtm.init_consent" };
 // Triggers GTM evaluates from what happens in the page. Their events reach the dataLayer only
 // while such a trigger is listening, so the dataLayer can confirm one but not rule it out.
-const PAGE_ACTION_EVENTS = {
+export const PAGE_ACTION_EVENTS = {
   CLICK: "gtm.click", LINK_CLICK: "gtm.linkClick", FORM_SUBMIT: "gtm.formSubmit", FORM_SUBMISSION: "gtm.formSubmit", HISTORY_CHANGE: "gtm.historyChange",
   ELEMENT_VISIBILITY: "gtm.elementVisibility", TIMER: "gtm.timer", SCROLL_DEPTH: "gtm.scrollDepth", JS_ERROR: "gtm.pageError", YOU_TUBE_VIDEO: "gtm.video",
 };
@@ -33,7 +33,10 @@ function params(list = []) {
 
 /** Which platform a tag sends to, from its type or, for custom HTML and templates, from its code. */
 function tagPlatform(tag, p) {
+  if (tag.platform) return tag.platform;
+  if (tag.type === "googtag" && /^(AW|DC)-/.test(p.tagId ?? "")) return "google_ads";
   if (["gaawe", "gaawc", "googtag"].includes(tag.type)) return "ga4";
+  if (tag.type === "baut") return "microsoft_ads";
   if (["awct", "sp", "gclidw"].includes(tag.type)) return "google_ads";
   const text = `${tag.type} ${tag.name ?? ""} ${p.html ?? ""}`.toLowerCase();
   if (/fbq\(|facebook|meta pixel|\bmeta\b/.test(text)) return "meta";
@@ -49,6 +52,9 @@ function tagPlatform(tag, p) {
 function tagEvents(tag, p) {
   if (tag.type === "gaawc" || tag.type === "googtag") return ["page_view"];
   const names = EVENT_PARAMS.map((k) => p[k]).filter((v) => typeof v === "string" && v);
+  // A conversion hit is named after its label; without a readable one the tag can be behind any conversion.
+  if (tag.type === "awct") names.push(p.conversionLabel && !p.conversionLabel.includes("{{") ? `conversion:${p.conversionLabel}` : "conversion");
+  if (tag.type === "baut" && p.eventType === "PAGE_LOAD") return ["pageLoad"];
   for (const m of String(p.html ?? "").matchAll(/(?:fbq|ttq)\s*(?:\(\s*['"](?:track|trackCustom)['"]\s*,|\.track\s*\()\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
   for (const m of String(p.html ?? "").matchAll(/(?:\b(?:rdt|obApi)\s*\(\s*['"]track['"]|\bym\s*\(\s*\d+\s*,\s*['"]reachGoal['"])\s*,\s*['"]([^'"]+)['"]/g)) names.push(m[1]);
   if (/fbq\s*\(\s*['"]init['"]/.test(p.html ?? "") || /ttq\.page\s*\(/.test(p.html ?? "")) names.push("PageView", "Pageview");
@@ -57,7 +63,13 @@ function tagEvents(tag, p) {
 
 /** The custom event names a trigger fires on, from its "Event name equals …" filter. */
 function triggerEvents(trigger) {
-  return (trigger?.customEventFilter ?? []).map((f) => params(f.parameter).arg1).filter(Boolean);
+  return (trigger?.customEventFilter ?? []).flatMap((f) => {
+    const { arg1, negate } = params(f.parameter);
+    if (!arg1 || negate === "true") return [];
+    // "^(add_to_cart|purchase)$" is a list of names, the usual way one trigger serves several events.
+    const list = (SHORT_OPS[f.type] ?? f.type) === "MATCH_REGEX" && /^\^?\(?(\w+(?:\|\w+)*)\)?\$?$/.exec(arg1);
+    return list ? list[1].split("|") : [arg1];
+  });
 }
 
 function describeTrigger(id, byId) {
@@ -98,7 +110,7 @@ export function containerTags(container) {
 /** The tags in the container that send an event to a platform. */
 export function tagsForEvent(tags, platform, event) {
   const want = canonicalEvent(event);
-  return tags.filter((t) => t.platform === platform && t.events.some((e) => canonicalEvent(e) === want));
+  return tags.filter((t) => t.platform === platform && t.events.some((e) => canonicalEvent(e) === want || (platform === "google_ads" && e === "conversion" && /^conversion(:|$)/.test(event))));
 }
 
 /** The event name and data a push adds to GTM's data model: an object as it is, a gtag() call as its event and eventModel. */
@@ -121,7 +133,9 @@ function merge(state, push) {
 /** A value from the data layer by dot path, as a Data Layer Variable reads it; version 1 reads the key as it is. */
 function readPath(state, name, version) {
   if (String(version) === "1") return state[name];
-  return String(name).split(".").reduce((v, k) => (v && typeof v === "object" ? v[k] : undefined), state);
+  const value = String(name).split(".").reduce((v, k) => (v && typeof v === "object" ? v[k] : undefined), state);
+  // GTM's own pushes use dotted keys ("gtm.triggers"), which its model reads by the same path.
+  return value === undefined && Object.hasOwn(state, name) ? state[name] : value;
 }
 
 /** A part of the page address at the push, or undefined when it is not a valid address. */
@@ -149,7 +163,13 @@ function resolveVariable(name, ctx, variables) {
     return { value: value === undefined && String(p.setDefaultValue) === "true" ? p.defaultValue : value, field: p.name };
   }
   if (v?.type === "c") return { value: p.value, field: name };
-  if (v?.type === "u" && ctx.url) return { value: urlPart(ctx.url, p.component ?? "URL"), field: name };
+  if (v?.type === "u" && ctx.url && !p.customUrlSource) {
+    if (p.component === "QUERY" && p.queryKey) {
+      try { return { value: new URL(ctx.url).searchParams.get(p.queryKey) ?? undefined, field: name }; } catch { return { unknown: name }; }
+    }
+    const value = urlPart(ctx.url, p.component ?? "URL");
+    return { value: p.component === "HOST" && p.stripWww === "true" ? value?.replace(/^www\./, "") : value, field: name };
+  }
   return { unknown: name };
 }
 
@@ -371,7 +391,10 @@ export function annotateFindings(findings, container, runs, { lang = "en" } = {}
   if (!tags.length) return findings;
   for (const f of findings) {
     if (!f.platform || !f.event || f.severity === "ok") continue;
-    f.gtm = tagsForEvent(tags, f.platform, f.event).map(({ name, type, paused, consent, triggers, blocking }) => ({ name, type, paused, consent, triggers, blocking }));
+    const senders = tagsForEvent(tags, f.platform, f.event);
+    // A published container has tags whose platform can't be told, so finding none there proves nothing.
+    if (!senders.length && container.published) continue;
+    f.gtm = senders.map(({ name, type, paused, consent, triggers, blocking }) => ({ name, type, paused, consent, triggers, blocking }));
     const run = runs?.find((r) => r.journeyId === f.journey && r.viewport === f.viewport);
     if (run) explainTags(f, run, container, lang);
   }

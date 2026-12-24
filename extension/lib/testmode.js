@@ -52,12 +52,17 @@ const OTHER_TYPES = ["ping", "xmlhttprequest", "script", "sub_frame", "object", 
 /** Whether a redirect is one of these rules' answers. */
 export const isLocalAnswer = (url) => url === EMPTY || url === PIXEL;
 
-/** The rules for one tab, numbered from firstId. */
-export function rulesFor(tabId, firstId = 1) {
+/** GA4 hits sent straight to Google. A server container's are not here: it can pass them on to the ad platforms. */
+export const GA4_PATTERN = at(`${SUB}(google-analytics\\.com|analytics\\.google\\.com)`, `${PATH}g/collect([?#]|$)`);
+
+/** The rules for one tab, numbered from firstId. ga4: let GA4's own hits through. */
+export function rulesFor(tabId, firstId = 1, { ga4 = false } = {}) {
   const answers = [[["image"], PIXEL], [OTHER_TYPES, EMPTY]];
-  return COLLECTION_PATTERNS.flatMap((regexFilter, i) => answers.map(([resourceTypes, url], j) => ({
+  const rules = COLLECTION_PATTERNS.flatMap((regexFilter, i) => answers.map(([resourceTypes, url], j) => ({
     id: firstId + i * answers.length + j, priority: 1,
     action: { type: "redirect", redirect: { url } },
     condition: { tabIds: [tabId], regexFilter, isUrlFilterCaseSensitive: false, resourceTypes },
   })));
+  if (ga4) rules.push({ id: firstId + rules.length, priority: 2, action: { type: "allow" }, condition: { tabIds: [tabId], regexFilter: GA4_PATTERN, isUrlFilterCaseSensitive: false, resourceTypes: ["image", ...OTHER_TYPES] } });
+  return rules;
 }

@@ -24,7 +24,7 @@ Kaydedilmeyen sayfaların içeriği, formlara yazılanlar, parolalar ve tarama g
 Tarayıcının kendi depolama alanında (IndexedDB ve `chrome.storage`), bilgisayarın üzerinde:
 
 - Her sitenin son 20 kaydı.
-- Ayarlar: dil, tema, her site için test edilen platformlar ve yüklenen ölçüm planı ile Tag Manager container dışa aktarımı. Container dışa aktarımı her kayıtla birlikte de saklanır; dışa aktarılan `capture.json` içinde yer almaz, `report.html` ise bulgularda etiketlerinin adını yazar.
+- Ayarlar: dil, tema, her site için test edilen platformlar ve yüklenen ölçüm planı ile Tag Manager container'ı. Container her kayıtla birlikte de saklanır; dışa aktarılan `capture.json` içinde yer almaz, `report.html` ise bulgularda etiketlerinin adını yazar.
 - Bağlanmayı seçtiğiniz sunucu container'ı (aşağıda): adresi ve yönetici anahtarı ya da önizleme bağlantısı.
 
 Hiçbir şey Google hesabıyla eşitlenmez. Bir kaydı kaldırmak (Baştan başla ya da Geçmiş) veya eklentiyi kaldırmak onu siler.
@@ -34,8 +34,9 @@ Hiçbir şey Google hesabıyla eşitlenmez. Bir kaydı kaldırmak (Baştan başl
 Bize ya da başka birine hiçbir şey gönderilmez. İstisnalar, her biri sizin başlattığınız şunlardır:
 
 - **Bağladığınız bir sunucu container'ı.** Bir ai tagging server bağlanırsa eklenti, girilen yönetici anahtarıyla o sunucunun kayıt listesini okur ve yalnızca sekmenin gönderdiği isteklerin kayıtlarını saklar. Google'ın sunucu tarafı GTM'i bağlanırsa, girilen ya da Tag Manager'ın açtığı önizleme bağlantısıyla o container'ın önizlemesini açar; bu, o sunucunun alan adına kısa ömürlü üç önizleme çerezi (`gtm_auth`, `gtm_debug`, `gtm_preview`) yazar. Bu çerezler kayıt durunca silinir. Anahtar ve bağlantı yalnızca o sunucuya gönderilir.
+- **Okunması istenen yayındaki container.** "GTM-… container'ını siteden oku" düğmesine basılırsa eklenti, sayfanın kendi yüklediği Tag Manager betiğini aynı adresten (Google'ın ya da sitenin kendi adresi) çerezsiz indirir ve o sitenin her kaydı başladığında yeniden indirir. Betik metin olarak okunur, asla çalıştırılmaz. Bunu durdurmak için container kurulumdan kaldırılabilir.
 - **Dışa aktarımlar.** "report.html" ve "capture.json", bilgisayara indirilen dosyalardır. İçlerindeki e-posta adresleri, telefon numaraları ve kullanıcı kimlikleri maskelenir.
-- **Sitenin kendi izlemesi.** Site gezilirken sitenin gönderdiği izleme istekleri, her ziyarette olduğu gibi sitenin analitik ve reklam hesaplarına ulaşır. Eklenti bunları göndermez, değiştirmez ya da engellemez.
+- **Sitenin kendi izlemesi.** Site gezilirken sitenin gönderdiği izleme istekleri, her ziyarette olduğu gibi sitenin analitik ve reklam hesaplarına ulaşır. Eklenti bunları göndermez ya da değiştirmez. "Test isteklerini gerçek hesaplara gönderme" işaretlenirse kayıt durana kadar bunları tarayıcıda yanıtlar; istekler gönderilmez.
 
 ## Bir sitenin verilerini temizlemek
 

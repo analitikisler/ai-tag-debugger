@@ -3,11 +3,13 @@
 // Start over do. The tabs themselves are in views/; every string comes from core/i18n.js (src/i18n.js).
 import { LANGUAGES } from "../core/i18n.js";
 import { buildRun, labelsFor } from "../lib/run.js";
-import { analyze, captureJson, compareRecordings, readContainer, readPlan, reportHtml } from "../lib/analyze.js";
+import { analyze, captureJson, compareRecordings, readContainer, readLiveContainer, containerOf, readPlan, reportHtml } from "../lib/analyze.js";
 import { deleteRecording, getEvents, getRecording, listRecordings, putRecording } from "../lib/store.js";
 import { canonicalEvent, stoppedInBrowser } from "../core/checks.js";
+import { containerOf as loadedContainer } from "../core/containers.js";
+import { siteOf } from "../core/redact.js";
 import { buildModel, OFFERED } from "./model.js";
-import { platformsInPage } from "./detect.js";
+import { containerScriptsInPage, platformsInPage } from "./detect.js";
 import { state, m, setRender, actions, load, save } from "./state.js";
 import { $, el, icon, button, clock, hostOf, isWeb, send, download, when, favicon, announceNew, closeTip, toast, coachMark } from "./ui.js";
 import { onboardingView, SITES } from "./views/onboarding.js";
@@ -138,11 +140,13 @@ async function enterHost(host) {
   const { platforms = {}, plans = {}, containers = {}, setupOptions = {} } = await load(["platforms", "plans", "containers", "setupOptions"]);
   state.setup.plan = plans[host] ?? null;
   state.setup.gtm = containers[host] ?? null;
+  state.setup.gtmFound = [];
   state.setup.gtmError = null;
   state.setup.planError = null;
   state.setup.reload = setupOptions.reload ?? true;
   state.setup.clear = setupOptions.clear ?? false;
   state.setup.test = setupOptions.test ?? false;
+  state.setup.testGa4 = setupOptions.testGa4 ?? false;
   state.setup.denied = false;
   await loadServer(host);
   state.setup.detected = [];
@@ -159,8 +163,30 @@ async function detect() {
   const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", func: platformsInPage }).catch(() => []);
   const found = Array.isArray(res?.result) ? res.result.filter((k) => OFFERED.includes(k)) : [];
   state.setup.detected = found;
+  const [scripts] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", func: containerScriptsInPage }).catch(() => []);
+  state.setup.gtmFound = liveContainers(Array.isArray(scripts?.result) ? scripts.result : [], tab.url);
   // A first visit to a site starts from what is on the page; a remembered choice is never overridden.
   if (!state.setup.remembered && found.length) state.setup.platforms = OFFERED.filter((k) => found.includes(k));
+}
+
+/** The Tag Manager web containers among a page's scripts, once each, from Google or the site's own domain only. */
+function liveContainers(urls, page) {
+  const out = new Map();
+  for (const url of urls) {
+    const c = loadedContainer(url);
+    if (c?.script === "gtm" && c.id.startsWith("GTM-") && (c.served === "google" || siteOf(c.host) === siteOf(new URL(page).hostname)) && !out.has(c.id)) out.set(c.id, { id: c.id, url });
+  }
+  return [...out.values()].slice(0, 3);
+}
+
+/** Downloads the container script the page loads and reads it as text. It is never run. */
+async function fetchContainer({ id, url }) {
+  try {
+    const res = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(8000) });
+    return res.ok ? readLiveContainer(await res.text(), id) : { error: "gtmReadFailed" };
+  } catch {
+    return { error: "gtmReadFailed" };
+  }
 }
 
 let refreshing = null;
@@ -267,7 +293,7 @@ function renderBanner() {
     parts.push(el("div", { class: "banner" }, icon("info"), el("span", { class: "grow", text: m().history.viewingBanner(when(state.recording.startedAt)) }),
       button(m().history.back, () => actions.backToLatest(), { cls: "linkbtn" })));
   }
-  if (state.live && state.recording?.testMode) parts.push(el("div", { class: "banner", id: "testBanner" }, icon("info"), el("span", { class: "grow", text: m().setup.testBanner })));
+  if (state.live && state.recording?.testMode) parts.push(el("div", { class: "banner", id: "testBanner" }, icon("info"), el("span", { class: "grow", text: state.recording.testMode === "ads" ? m().setup.testBannerGa4 : m().setup.testBanner })));
   if (state.leftSite) parts.push(el("div", { class: "banner warn" }, icon("warn"), el("span", { class: "grow", text: m().errors.leftSite(state.leftSite) })));
   $("banner").replaceChildren(...parts);
 }
@@ -450,7 +476,7 @@ function runAnalysis() {
     if (state.analysis?.key !== key) return;
     try {
       const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, labels: labelsFor(state.lang) });
-      const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, gtm: r.gtm?.container ?? null, lang: state.lang }) };
+      const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, gtm: containerOf(r.gtm, state.lang), lang: state.lang }) };
       state.analysis = { key, result };
       state.analysisError = false;
       const cov = result.metrics?.coverage;
@@ -542,7 +568,7 @@ Object.assign(actions, {
   selectDetected() { state.setup.platforms = OFFERED.filter((k) => state.setup.platforms.includes(k) || state.setup.detected.includes(k)); render(); },
   async setOption(name, value) {
     state.setup[name] = value;
-    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear, test: state.setup.test } });
+    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear, test: state.setup.test, testGa4: state.setup.testGa4 } });
     render();
   },
   async loadPlanFile(file) {
@@ -556,6 +582,12 @@ Object.assign(actions, {
     const { error, ...entry } = readContainer(await file.text());
     state.setup.gtmError = error ?? null;
     if (!error) await saveForSite("containers", "gtm", { name: file.name, ...entry });
+    render();
+  },
+  async readLive(found) {
+    const { error, ...entry } = await fetchContainer(found);
+    state.setup.gtmError = error ?? null;
+    if (!error) await saveForSite("containers", "gtm", { ...entry, url: found.url });
     render();
   },
   async removeContainer() { await saveForSite("containers", "gtm", null); render(); },
@@ -574,11 +606,17 @@ Object.assign(actions, {
     state.setup.denied = !granted;
     if (!granted) return render();
     const host = hostOf(tab.url);
+    // The site may have published since; when it can't be read now, the last copy stays.
+    const live = state.setup.gtm;
+    if (live?.url) {
+      const { error, ...entry } = await fetchContainer(live);
+      if (!error) await saveForSite("containers", "gtm", { ...entry, url: live.url });
+    }
     const { platforms = {} } = await load("platforms");
     platforms[host] = state.setup.platforms;
     await save({ platforms });
     state.setup.remembered = true;
-    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear, testMode: state.setup.test });
+    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear, testMode: state.setup.test ? (state.setup.testGa4 ? "ads" : "all") : null });
     state.setup.startFailed = !rec && state.setup.test;
     if (!rec) return render();
     state.viewing = null;
@@ -757,7 +795,7 @@ Object.assign(actions, {
   exportHtml() {
     const a = state.analysis?.result;
     if (!a) return;
-    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, gtm: state.recording.gtm?.container ?? null, lang: state.lang, site: state.recording.site }, { redacted: true }), "text/html");
+    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, gtm: containerOf(state.recording.gtm, state.lang), lang: state.lang, site: state.recording.site }, { redacted: true }), "text/html");
   },
   async exportJson(id = state.rec) {
     const r = id === state.rec ? state.recording : await getRecording(id);

@@ -6,7 +6,7 @@ import { redactParams } from "../src/redact.js";
 import { checkRun } from "../src/checks.js";
 import { messages } from "../src/i18n.js";
 import { copyCore } from "../scripts/extension.js";
-import { COLLECTION_PATTERNS, isLocalAnswer, rulesFor } from "../extension/lib/testmode.js";
+import { COLLECTION_PATTERNS, GA4_PATTERN, isLocalAnswer, rulesFor } from "../extension/lib/testmode.js";
 
 await copyCore(); // extension/lib imports the shared modules from extension/core/
 const { buildRun } = await import("../extension/lib/run.js");
@@ -116,6 +116,16 @@ test("test mode rules cover one tab, never the page itself, and have their own n
   assert.ok(!isLocalAnswer("https://www.google.com/g/collect"));
 });
 
+test("GA4 can be let through on its own, but not by way of a server container", () => {
+  const ga4 = COLLECTED.filter((url) => new RegExp(GA4_PATTERN, "i").test(url)).map((url) => new URL(url).hostname);
+  assert.deepEqual(ga4, ["region1.google-analytics.com", "www.google-analytics.com"]);
+  const rules = rulesFor(7, 100, { ga4: true });
+  const last = rules.at(-1);
+  assert.equal(new Set(rules.map((r) => r.id)).size, rules.length);
+  assert.deepEqual([last.action.type, last.condition.tabIds], ["allow", [7]]);
+  assert.ok(rules.slice(0, -1).every((r) => r.priority < last.priority));
+});
+
 const SITE = "https://shop.example.com/";
 const events = (status) => [
   { t: 1, seq: 1, kind: "step", action: "navigate", url: SITE, label: "Home" },
@@ -124,11 +134,12 @@ const events = (status) => [
 ];
 
 test("a test mode recording is not a live run, unless a hit got through", () => {
-  const run = buildRun(events({ status: 204, local: true }), { site: SITE, testMode: true });
+  const run = buildRun(events({ status: 204, local: true }), { site: SITE, testMode: "all" });
   assert.equal(run.live, false);
   assert.equal(run.network[0].blocked, true);
   assert.equal(run.hits.length, 1);
-  assert.equal(buildRun(events({ status: 204 }), { site: SITE, testMode: true }).live, true, "the platform answered");
+  assert.equal(buildRun(events({ status: 204 }), { site: SITE, testMode: "all" }).live, true, "the platform answered");
+  assert.equal(buildRun(events({ status: 204 }), { site: SITE, testMode: "ads" }).live, "ga4");
   assert.equal(buildRun(events({ status: 204 }), { site: SITE }).live, true);
 });
 

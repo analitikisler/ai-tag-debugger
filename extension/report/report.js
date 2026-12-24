@@ -3,7 +3,7 @@
 // gets the finished page and nothing else: no extension APIs, no access to the recordings.
 import { messages } from "../core/i18n.js";
 import { buildRun, labelsFor } from "../lib/run.js";
-import { reportHtml } from "../lib/analyze.js";
+import { containerOf, reportHtml } from "../lib/analyze.js";
 import { getEvents, getRecording } from "../lib/store.js";
 
 const params = new URLSearchParams(location.search);
@@ -19,7 +19,7 @@ if (!recording) {
   status.textContent = m.reportMissing;
 } else {
   const run = buildRun(await getEvents(recording.id), { site: recording.site, startedAt: recording.startedAt, providers: recording.providers ?? null, testMode: recording.testMode, labels: labelsFor(lang) });
-  const html = reportHtml(run, { plan: recording.plan?.plan ?? null, gtm: recording.gtm?.container ?? null, lang, site: recording.site, generatedAt: new Date(recording.stoppedAt ?? Date.now()) });
+  const html = reportHtml(run, { plan: recording.plan?.plan ?? null, gtm: containerOf(recording.gtm, lang), lang, site: recording.site, generatedAt: new Date(recording.stoppedAt ?? Date.now()) });
   document.title = `${recording.host} · ${m.name}`;
   const show = () => {
     frame.contentWindow.postMessage({ type: "aitd-report", html }, "*");

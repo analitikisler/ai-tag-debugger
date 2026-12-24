@@ -870,3 +870,4 @@ table.gcdt td.granted { color: var(--granted); } table.gcdt td.denied { color: v
 .find .ticket { margin-top: 8px; font-size: var(--fs-xs); }
 .ctest { padding: 10px 12px; }
 .ctest .acts { display: flex; gap: 8px; margin: 0 0 8px; }
+.subopt { margin-left: 26px; }

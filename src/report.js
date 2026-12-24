@@ -14,6 +14,7 @@ import { cardIds } from "./html/lib.js";
 import {
   VERSION, SEVERITIES, summaryParts, fixSteps, attachExplanations, SEVERITY_RANK, SEVERITY_ORDER_MD, seconds, isConsentEntry, routeList,
   isProblem, placeKey, uniqPlaces, mdHeadline, mdText, platformLabel, sortPlatforms, changeLabel, coverageLines, pcSort, planChangeItems,
+  liveNote,
 } from "./report-shared.js";
 
 // The HTML report lives in src/html/: shell.js assembles the page from one module per section.
@@ -508,7 +509,7 @@ export function renderMarkdown({ title, site = null, generatedAt, findings, expl
   const meta = [m.ui.md.meta(mdText(generatedAt), runs.length, m.ui.md.platformsSeen(platformsSeen.length, platformsSeen.map((p) => mdText(platformLabel(p))).join(", ")), VERSION), `[${m.ui.md.htmlReport}](report.html)`, ...(against ? [mdText(m.ui.checkedAgainst(against))] : [])];
   const status = `**${m.verdict.status[metrics.verdict.status]}**${metrics.score?.score === null || metrics.score?.score === undefined ? "" : ` · ${m.ui.md.score(metrics.score.score)}`}`;
   const lines = [`# ${mdText(m.ui.md.title(site ?? title, mdHeadline(m, runs, rows, metrics)))}`, "", meta.join(" · "), status, `**${m.ui.counts(counts)}**${changes && !changes.previous ? ` · ${m.ui.noPreviousRun}` : ""}`, ""];
-  if (runs.some((r) => r.live)) lines.push(`**${mdText(m.ui.liveRun)}**`, "");
+  if (runs.some((r) => r.live)) lines.push(`**${mdText(liveNote(runs, m))}**`, "");
   if (accepted) lines.push(mdText(m.ui.acceptedLine(accepted)), "");
   if (planChanges) {
     // "- + x" would read as a list inside the list, so an added event's plus sign is escaped.

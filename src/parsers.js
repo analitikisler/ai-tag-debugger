@@ -579,6 +579,8 @@ export const VENDORS = [
   { key: "piwik_pro", label: "Piwik PRO", path: /(^|\/)ppms\.php$/, parse: parsePiwikPro },
   { key: "clarity", label: "Microsoft Clarity", hosts: /(^|\.)clarity\.ms$/, parse: parseClarity },
   { key: "hotjar", label: "Hotjar", hosts: /(^|\.)hotjar\.(com|io)$/, parse: parseHotjar },
+  // Its event format is not published, so its requests are shown but not read.
+  { key: "insider", label: "Insider", hosts: /(^|\.)useinsider\.com$/ },
   { key: "reddit", label: "Reddit", hosts: /(^|\.)(redditstatic\.com|alb\.reddit\.com|pixel-config\.reddit\.com)$/, parse: parseReddit },
   { key: "taboola", label: "Taboola", hosts: /(^|\.)taboola\.com$/, parse: parseTaboola },
   { key: "outbrain", label: "Outbrain", hosts: /(^|\.)(tr|amplify)\.outbrain\.com$/, parse: parseOutbrain },

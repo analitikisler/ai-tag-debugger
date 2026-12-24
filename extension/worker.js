@@ -534,11 +534,11 @@ async function connectServer(rec, host) {
   return srv.url;
 }
 
-/** Answers the tab's tracking requests here from now on, or stops doing so. */
-async function setTestMode(tabId, on) {
+/** Answers the tab's tracking requests here from now on ("all", or "ads" for all but GA4's own), or stops doing so. */
+async function setTestMode(tabId, mode) {
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const removeRuleIds = rules.filter((r) => r.condition.tabIds?.includes(tabId)).map((r) => r.id);
-  const addRules = on ? rulesFor(tabId, Math.max(0, ...rules.map((r) => r.id)) + 1) : [];
+  const addRules = mode ? rulesFor(tabId, Math.max(0, ...rules.map((r) => r.id)) + 1, { ga4: mode === "ads" }) : [];
   if (removeRuleIds.length || addRules.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
 }
 
@@ -549,7 +549,7 @@ function sendConsentInPage(value) {
   gtag("consent", "update", { ad_storage: value, analytics_storage: value, ad_user_data: value, ad_personalization: value });
 }
 
-async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = false } = {}) {
+async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null } = {}) {
   const u = new URL(url);
   const map = await active();
   if (map[tabId]) return { rec: map[tabId].rec };
@@ -604,7 +604,7 @@ async function stop(tabId) {
   }
   delete map[tabId];
   await setActive(map);
-  await setTestMode(tabId, false).catch(() => {});
+  await setTestMode(tabId, null).catch(() => {});
   const recording = await getRecording(a.rec);
   if (recording) await putRecording({ ...recording, stoppedAt: Date.now() });
   chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
@@ -630,7 +630,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // From the panel, an extension page: only those may start or stop a recording, never a web page's content script.
   if (!fromExtensionPage) return false;
   const run = async () => {
-    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: msg.testMode === true });
+    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: ["all", "ads"].includes(msg.testMode) ? msg.testMode : null });
     // Start over: stop, then keep the recording in History or delete it, and optionally clear the site's cookies.
     if (msg.type === "reset") {
       const { rec } = await stop(msg.tabId);

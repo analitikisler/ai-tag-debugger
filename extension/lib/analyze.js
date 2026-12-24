@@ -2,6 +2,7 @@
 // annotateFindings, planCheck, computeMetrics and renderHtml. No model is called; the findings are deterministic.
 import { checkRun, planCheck, summarize, groupFindings } from "../core/checks.js";
 import { annotateFindings, slimContainer } from "../core/gtm.js";
+import { fromPublished, isListener, readPublished } from "../core/gtm-published.js";
 import { compareEvents, compareRuns } from "../core/compare.js";
 import { computeMetrics } from "../core/metrics.js";
 import { messages } from "../core/i18n.js";
@@ -33,6 +34,22 @@ export function readContainer(text) {
   if (!Array.isArray(v?.tag) || v.tag.some((t) => !t || typeof t.type !== "string")) return { error: "gtmInvalid" };
   if (v.container?.usageContext?.some((c) => /server/i.test(c))) return { error: "gtmServer" };
   return { id: v.container?.publicId ?? null, tags: v.tag.length, container: slimContainer(data) };
+}
+
+/** A gtm.js script as { id, tags, version, container }, or an error message key. id: the one it was loaded with. */
+export function readLiveContainer(text, id) {
+  const container = readPublished(text);
+  if (!container) return { error: "gtmReadFailed" };
+  return { id, version: container.version, tags: container.tags.filter((t) => !isListener(t)).length, container };
+}
+
+/** A stored container in the form the checks read: an export as it is, a published one named in `lang`. */
+let liveCache = { data: null, lang: null, container: null };
+export function containerOf(entry, lang) {
+  const data = entry?.container ?? null;
+  if (!data?.published) return data;
+  if (liveCache.data !== data || liveCache.lang !== lang) liveCache = { data, lang, container: fromPublished(data, lang) };
+  return liveCache.container;
 }
 
 /**

@@ -2,7 +2,7 @@
 // collapsible and nothing is counted twice: the chips read ctx.tally and ctx.rows as the rail and Findings do, the
 // headline is verdictHeadline's (the CLI's, the alerts' and the Markdown title's), and the cost lines are the score's
 // own deductions.
-import { VERSION, summaryParts } from "../report-shared.js";
+import { VERSION, liveNote, summaryParts } from "../report-shared.js";
 import { CONSENT_SIGNALS } from "../parsers.js";
 import { PLATFORM_ART, UI_SYMBOLS, chip, esc, fmt, platformLabel, safeKey, sectionBlock, sortPlatforms, use, VERDICT_SEV } from "./lib.js";
 
@@ -173,7 +173,7 @@ function scorecard(ctx) {
 <p class="sc-verdict sev-${sev}">${use(`sev-${sev}`, 26)}${esc(verdict.statusText)}</p>
 <p class="sc-head">${esc(headline)}</p>
 ${aiLine(ctx)}${costLines(ctx, noScore)}
-${statusChips(ctx)}${accepted > 0 ? `\n<p class="meta accepted-line">${esc(m.ui.acceptedLine(accepted))}</p>` : ""}${ctx.runs.some((r) => r.live) ? `\n<p class="meta sev-warning">${use("sev-warning", 14)} ${esc(m.ui.liveRun)}</p>` : ""}
+${statusChips(ctx)}${accepted > 0 ? `\n<p class="meta accepted-line">${esc(m.ui.acceptedLine(accepted))}</p>` : ""}${ctx.runs.some((r) => r.live) ? `\n<p class="meta sev-warning">${use("sev-warning", 14)} ${esc(liveNote(ctx.runs, m))}</p>` : ""}
 </div>`;
 }
 

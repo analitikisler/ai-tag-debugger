@@ -128,6 +128,7 @@ const en = {
     skippedInStep: (list, n) => `Only requests to the chosen providers are shown. ${n} out-of-scope ${n === 1 ? "request was" : "requests were"} skipped in this step: ${list}.`,
     tabJourneys: "Journeys",
     liveRun: "Live run: tracking requests reached the real analytics and ad accounts, so this test traffic is in their reports.",
+    liveGa4: "GA4 hits were let through, so this test traffic is in the GA4 reports. Hits to the ad platforms were answered in the browser.",
     checkedAgainst: (id) => `Checked against plan ${id}`,
     // What a run prints as it goes, the note a journey ends with (shown in the reports too), and the lines after it.
     run: {
@@ -567,6 +568,13 @@ const en = {
   },
   // Why a GTM tag did or did not fire, judged from the captured dataLayer.
   gtm: {
+    // Names for a published container's parts, which it carries none for.
+    published: {
+      tags: { googtag: "Google tag", gaawc: "GA4 configuration", gaawe: "GA4 event", awct: "Google Ads conversion", sp: "Google Ads remarketing", gclidw: "Conversion Linker", baut: "Microsoft Ads", flc: "Floodlight counter", fls: "Floodlight sales", img: "Custom image" },
+      html: "Custom HTML", template: (platform) => (platform ? `${label(platform)} template` : "Custom template"),
+      variables: { c: "constant", k: "cookie", j: "JavaScript variable", jsm: "Custom JavaScript variable", d: "page element", aev: "clicked element", f: "referrer", u: "URL", smm: "lookup table", remm: "regex table" },
+      ops: { _eq: "=", _cn: "contains", _sw: "starts with", _ew: "ends with", _re: "matches", _lt: "<", _le: "≤", _gt: ">", _ge: "≥" },
+    },
     paused: "the tag is paused",
     noTrigger: "the tag has no firing trigger",
     missingTrigger: (trigger) => `trigger ${trigger} is not in the container export`,
@@ -1143,10 +1151,14 @@ const en = {
       gtmTitle: "Tag Manager container", gtmDrop: "Drop a container export (.json) or choose a file",
       gtmCard: (id, tags) => `${id ? `${id} · ` : ""}${tags} ${tags === 1 ? "tag" : "tags"} · kept for this site`,
       gtmHelp: "Shows which tags each dataLayer push fired and which condition stopped the others. Export it in Tag Manager under Admin, Export Container.",
+      gtmLiveCard: (id, version, tags) => `${id} · ${version ? `version ${version} · ` : ""}${tags} ${tags === 1 ? "tag" : "tags"}`, gtmLiveName: "Published container",
+      gtmRead: (id) => `Read ${id} from the site`, gtmReadHelp: "Or read the published version, with no export. Tags are named by what they do, since a published container holds no names. It is read again at each recording.", gtmReadFailed: "The published container could not be read. Load an export instead.",
       reload: "Reload the page when recording starts", reloadHelp: "Captures the first page's tags and the consent default. Recommended.",
       clear: "Clear this site's cookies first", clearHelp: "Test as a first-time visitor: the consent banner shows again.",
       test: "Keep test hits out of the real accounts", testHelp: "Hits are recorded and checked but answered in this browser, so a test order never reaches GA4 or the ad platforms. Delivery errors and the server container are not checked.",
       testBanner: "Test mode: hits are not sent to the platforms until you stop.", testFailed: "Test mode could not be turned on, so the recording did not start.",
+      testGa4: "Let GA4 hits through", testGa4Help: "To watch them in GA4's DebugView or Realtime while the ad platforms get nothing. Only hits sent straight to Google; ones sent through a server container are still held back.",
+      testBannerGa4: "Test mode: GA4 hits are sent; hits to the other platforms are not, until you stop.",
       start: "Start recording",
       summary: (n, plan) => `${n} ${n === 1 ? "platform" : "platforms"} · ${plan === null ? "no plan" : `plan with ${plan} ${plan === 1 ? "event" : "events"}`}`,
     },
@@ -1497,6 +1509,7 @@ const tr = {
     skippedInStep: (list, n) => `Yalnızca seçilen sağlayıcıların istekleri gösterilir. Bu adımda kapsam dışı ${n} istek atlandı: ${list}.`,
     tabJourneys: "Yolculuklar",
     liveRun: "Canlı çalıştırma: takip istekleri gerçek analitik ve reklam hesaplarına ulaştı; bu test trafiği onların raporlarında görünür.",
+    liveGa4: "GA4 istekleri gönderildi; bu test trafiği GA4 raporlarında görünür. Reklam platformlarına giden istekler tarayıcıda yanıtlandı.",
     checkedAgainst: (id) => `${id} planına göre kontrol edildi`,
     run: {
       duration: (ms) => (ms % 60_000 ? `${Math.round(ms / 1000)} saniye` : `${ms / 60_000} dakika`),
@@ -1929,6 +1942,12 @@ const tr = {
   // Bir GTM etiketinin neden çalışıp çalışmadığı, yakalanan dataLayer'dan okunur. Cümleler
   // "X etiketi: tetiklenmedi — ..." kalıbının devamı olarak küçük harfle başlar.
   gtm: {
+    published: {
+      tags: { googtag: "Google etiketi", gaawc: "GA4 yapılandırması", gaawe: "GA4 etkinliği", awct: "Google Ads dönüşümü", sp: "Google Ads yeniden pazarlama", gclidw: "Dönüşüm Bağlayıcı", baut: "Microsoft Ads", flc: "Floodlight sayacı", fls: "Floodlight satışı", img: "Özel resim" },
+      html: "Özel HTML", template: (platform) => (platform ? `${label(platform)} şablonu` : "Özel şablon"),
+      variables: { c: "sabit", k: "çerez", j: "JavaScript değişkeni", jsm: "Özel JavaScript değişkeni", d: "sayfa öğesi", aev: "tıklanan öğe", f: "yönlendiren", u: "URL", smm: "arama tablosu", remm: "normal ifade tablosu" },
+      ops: { _eq: "=", _cn: "içerir:", _sw: "şununla başlar:", _ew: "şununla biter:", _re: "eşleşir:", _lt: "<", _le: "≤", _gt: ">", _ge: "≥" },
+    },
     paused: "etiket duraklatılmış",
     noTrigger: "etiketin hiçbir tetikleyicisi yok",
     missingTrigger: (trigger) => `${trigger} tetikleyicisi container dışa aktarımında bulunmuyor`,
@@ -2493,10 +2512,14 @@ const tr = {
       gtmTitle: "Tag Manager container'ı", gtmDrop: "Container dışa aktarımını (.json) bırakın ya da dosya seçin",
       gtmCard: (id, tags) => `${id ? `${id} · ` : ""}${tags} etiket · bu site için saklanır`,
       gtmHelp: "Her dataLayer push'unun hangi etiketleri tetiklediğini, diğerlerini hangi koşulun durdurduğunu gösterir. Tag Manager'da Yönetici altındaki Container'ı Dışa Aktar'dan alınır.",
+      gtmLiveCard: (id, version, tags) => `${id} · ${version ? `sürüm ${version} · ` : ""}${tags} etiket`, gtmLiveName: "Yayındaki container",
+      gtmRead: (id) => `${id} container'ını siteden oku`, gtmReadHelp: "Dışa aktarmadan yayındaki sürüm de okunabilir. Yayındaki container ad taşımadığı için etiketler yaptıkları işe göre adlandırılır. Her kayıtta yeniden okunur.", gtmReadFailed: "Yayındaki container okunamadı. Bunun yerine bir dışa aktarım yükleyin.",
       reload: "Kayıt başlarken sayfayı yeniden yükle", reloadHelp: "İlk sayfanın etiketlerini ve varsayılan izni yakalar. Önerilir.",
       clear: "Önce bu sitenin çerezlerini temizle", clearHelp: "İlk kez gelen bir ziyaretçi gibi test edin: izin banner'ı yeniden görünür.",
       test: "Test isteklerini gerçek hesaplara gönderme", testHelp: "İstekler kaydedilir ve kontrol edilir ama bu tarayıcıda yanıtlanır; test siparişi GA4'e ya da reklam platformlarına ulaşmaz. İletim hataları ve sunucu container'ı kontrol edilmez.",
       testBanner: "Test modu: kayıt durana kadar istekler platformlara gönderilmez.", testFailed: "Test modu açılamadığı için kayıt başlatılmadı.",
+      testGa4: "GA4 isteklerini gönder", testGa4Help: "Reklam platformlarına hiçbir şey gitmezken istekleri GA4'ün DebugView ya da Gerçek zamanlı ekranında izlemek için. Yalnızca doğrudan Google'a giden istekler gönderilir; sunucu container'ı üzerinden gidenler yine tutulur.",
+      testBannerGa4: "Test modu: kayıt durana kadar GA4 istekleri gönderilir, diğer platformlara gidenler gönderilmez.",
       start: "Kaydı başlat",
       summary: (n, plan) => `${n} platform · ${plan === null ? "plan yok" : `${plan} olaylı plan`}`,
     },

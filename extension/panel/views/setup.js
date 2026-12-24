@@ -20,7 +20,7 @@ function pick(key) {
 }
 
 /** A section that takes one optional file: what it holds once loaded, or a place to drop or choose it. */
-function fileSection({ n, title, id, loaded, card, drop, help, error, onFile, onRemove }) {
+function fileSection({ n, title, id, loaded, card, drop, help, error, onFile, onRemove, more = null }) {
   const t = m().setup;
   const input = el("input", { id, type: "file", accept: ".json,application/json", hidden: true, onchange: async (e) => {
     const file = e.target.files?.[0];
@@ -53,8 +53,8 @@ function fileSection({ n, title, id, loaded, card, drop, help, error, onFile, on
   return el("section", { class: "setup-sec" },
     el("h2", { class: "h3" }, `${n} · ${title} `, el("span", { style: { textTransform: "none", letterSpacing: 0, fontWeight: 400, color: "var(--fg-3)" }, text: t.optional })),
     input, body,
-    error ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: m()[error] ?? error })) : null,
-    el("p", { class: "small", style: { marginTop: "8px" }, text: help }));
+    error ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: m()[error] ?? t[error] ?? error })) : null,
+    el("p", { class: "small", style: { marginTop: "8px" }, text: help }), more);
 }
 
 function planSection() {
@@ -66,9 +66,11 @@ function planSection() {
 
 function containerSection() {
   const t = m().setup;
-  const { gtm, gtmError } = state.setup;
-  return fileSection({ n: 3, title: t.gtmTitle, id: "gtmFile", loaded: gtm, card: gtm && t.gtmCard(gtm.id, gtm.tags), drop: t.gtmDrop, help: t.gtmHelp, error: gtmError,
-    onFile: (f) => actions.loadContainerFile(f), onRemove: () => actions.removeContainer() });
+  const { gtm, gtmError, gtmFound } = state.setup;
+  const read = !gtm && gtmFound.length ? [el("div", { class: "acts", style: { marginTop: "8px" } }, gtmFound.map((c) => button(t.gtmRead(c.id), () => actions.readLive(c), { cls: "btn", ico: "download" }))),
+    el("p", { class: "small", style: { marginTop: "6px" }, text: t.gtmReadHelp })] : null;
+  return fileSection({ n: 3, title: t.gtmTitle, id: "gtmFile", loaded: gtm && { name: gtm.name ?? t.gtmLiveName }, card: gtm && (gtm.url ? t.gtmLiveCard(gtm.id, gtm.version, gtm.tags) : t.gtmCard(gtm.id, gtm.tags)), drop: t.gtmDrop, help: t.gtmHelp, error: gtmError,
+    onFile: (f) => actions.loadContainerFile(f), onRemove: () => actions.removeContainer(), more: read });
 }
 
 /**
@@ -128,6 +130,7 @@ export function setupView() {
     option("optReload", t.reload, t.reloadHelp, s.reload, (v) => actions.setOption("reload", v)),
     option("optClear", t.clear, t.clearHelp, s.clear, (v) => actions.setOption("clear", v)),
     option("optTest", t.test, t.testHelp, s.test, (v) => actions.setOption("test", v)),
+    s.test ? el("div", { class: "subopt" }, option("optTestGa4", t.testGa4, t.testGa4Help, s.testGa4, (v) => actions.setOption("testGa4", v))) : null,
     s.startFailed ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: t.testFailed })) : null);
   const start = el("button", { id: "record", class: "btn rec lg block", type: "button", disabled: !s.platforms.length, onclick: () => actions.start() },
     el("span", { class: "dotw" }), t.start, el("span", { class: "kbd", text: "Alt R" }));

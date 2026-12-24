@@ -21,3 +21,8 @@ export function platformsInPage() {
   for (const [key, names] of Object.entries(map)) if (names.some(has)) found.add(key);
   return [...found];
 }
+
+/** The addresses of the page's Tag Manager scripts, so the panel can offer to read the published container. */
+export function containerScriptsInPage() {
+  return [...document.querySelectorAll('script[src*="gtm.js"]')].map((s) => s.src).filter(Boolean).slice(0, 20);
+}

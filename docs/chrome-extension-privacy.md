@@ -24,7 +24,7 @@ It does not read the contents of pages you are not recording, form fields you ty
 In your browser's own storage (IndexedDB and `chrome.storage`), on your computer:
 
 - The last 20 recordings of each site.
-- Your settings: language, theme, the platforms you test and the measurement plan and Tag Manager container export you load for each site. The container export is also kept with each recording, and is not part of the exported `capture.json`; `report.html` names its tags in the findings.
+- Your settings: language, theme, the platforms you test and the measurement plan and Tag Manager container you load for each site. The container is also kept with each recording, and is not part of the exported `capture.json`; `report.html` names its tags in the findings.
 - A server container you choose to connect, below: its address and its admin token or preview link.
 
 Nothing is synchronised to your Google account. Removing a recording (Start over, or History), or removing the extension, deletes it.
@@ -34,8 +34,9 @@ Nothing is synchronised to your Google account. Removing a recording (Start over
 Nothing goes to us or to anyone else, with these exceptions, each started by you:
 
 - **A server container you connect.** If you connect an ai tagging server, the extension reads that server's trace list with the admin token you entered, and keeps only the traces of requests your tab sent. If you connect Google's server-side GTM, it opens that container's preview with the preview link you entered or that Tag Manager opened, which sets three short-lived preview cookies (`gtm_auth`, `gtm_debug`, `gtm_preview`) on that server's domain. These cookies are removed when the recording stops. The token and link are sent only to that server.
+- **A published container you ask it to read.** If you press "Read GTM-… from the site", the extension downloads the Tag Manager script the page itself loads, from the same address (Google's, or the site's own), without cookies, and again each time you start a recording of that site. It reads the script as text and never runs it. Remove the container in setup to stop this.
 - **Exports.** "report.html" and "capture.json" are files you download to your computer. Emails, phone numbers and user IDs in them are masked.
-- **The site's own tracking.** The tracking requests the site sends while you browse reach its analytics and ad accounts, as on any visit. The extension does not send them, change them or block them.
+- **The site's own tracking.** The tracking requests the site sends while you browse reach its analytics and ad accounts, as on any visit. The extension does not send them or change them. If you tick "Keep test hits out of the real accounts", it answers them in your browser until you stop, so they are not sent.
 
 ## Clearing a site's data
 

@@ -1,4 +1,5 @@
 // The dataLayer tab (§6): every push by step, oldest first, with the hits it fired; gtm.* events hidden by default.
+import { containerOf } from "../../lib/analyze.js";
 import { state, m, render, actions } from "../state.js";
 import { el, icon, button, copy, since, upper, renderSoon } from "../ui.js";
 import { fold } from "../model.js";
@@ -87,7 +88,7 @@ function firedLine(push, model) {
 // The container is evaluated over every push at once, so it is done once per model and language, not per open row.
 let tagCache = { model: null, lang: null, tags: null };
 function containerTagsOf(push, model) {
-  const container = state.recording?.gtm?.container;
+  const container = containerOf(state.recording?.gtm, state.lang);
   if (!container) return [];
   if (tagCache.model !== model || tagCache.lang !== state.lang) {
     tagCache = { model, lang: state.lang, tags: tagsByPush(container, model.pushes.map((p) => ({ value: p.value, url: p.e.entry?.url ?? p.e.frameUrl })), state.lang) };

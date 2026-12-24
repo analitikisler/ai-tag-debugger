@@ -25,6 +25,11 @@ const CONTAINER = { exportFormatVersion: 2, containerVersion: {
   variable: [{ variableId: "1", name: "DLV currency", type: "v", parameter: [{ key: "name", value: "ecommerce.currency" }, { key: "dataLayerVersion", value: "2" }] }],
 } };
 
+const PUBLISHED = { resource: {
+  version: "7", macros: [{ function: "__e" }], tags: [{ function: "__gaawe", vtp_eventName: "sign_up", tag_id: 1 }],
+  predicates: [{ function: "_eq", arg0: ["macro", 0], arg1: "sign_up" }], rules: [[["if", 0], ["add", 0]]],
+} };
+
 // A stand-in for the ai tagging server: /g/collect keeps a trace of each hit, and the admin API answers with them in
 // the shape the real server uses (src/traces.rs there), behind the same bearer token check.
 const ADMIN_TOKEN = "e2e-admin-token";
@@ -123,6 +128,10 @@ addEventListener("pagehide", () => ga("goodbye_load_" + n));
 ga("page_view_load_" + n);
 </script>`);
     }
+    // A page with its Tag Manager container on its own domain. The script would break the page if it ran in the panel.
+    const at = new URL(req.url, "http://x").pathname;
+    if (at === "/live.html") return res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end('<!doctype html><title>Live</title><script>window.dataLayer = [{ event: "sign_up" }];</script><script async src="/gtm.js?id=GTM-LIVE1"></script>');
+    if (at === "/gtm.js") return res.writeHead(200, { "content-type": "text/javascript" }).end(`var data = ${JSON.stringify(PUBLISHED)};`);
     const file = path.join(SHOP, new URL(req.url, "http://x").pathname.replace(/^\/$/, "/index.html"));
     if (!file.startsWith(SHOP + path.sep)) return res.writeHead(403).end();
     let body;
@@ -355,6 +364,30 @@ try {
   await testPanel.evaluate(() => globalThis.chrome.storage.local.set({ setupOptions: {} }));
   await testPanel.close();
   await testTab.close();
+
+  // The site's own published container: offered in setup, downloaded and read without running it, named in Findings.
+  const liveTab = await context.newPage();
+  await liveTab.goto(`${base}/live.html`);
+  const liveTabId = await worker.evaluate(async (url) => (await globalThis.chrome.tabs.query({ url: `${url}/live.html` }))[0].id, base);
+  await worker.evaluate(() => globalThis.chrome.storage.local.set({ containers: {} }));
+  const livePanel = await context.newPage();
+  livePanel.on("pageerror", (e) => errors.push(e.message));
+  await livePanel.goto(`chrome-extension://${id}/panel/panel.html?tab=${liveTabId}`);
+  await livePanel.click("#startOver");
+  await livePanel.click("#resetGo");
+  await livePanel.click("text=Read GTM-LIVE1 from the site");
+  await livePanel.waitForSelector("text=GTM-LIVE1 · version 7 · 1 tag");
+  await livePanel.click("#record");
+  await livePanel.waitForSelector("#stop:not([hidden])");
+  await liveTab.waitForLoadState("load");
+  await liveTab.waitForTimeout(500);
+  await livePanel.click("#stop");
+  await livePanel.click('[data-tab="dataLayer"]');
+  await livePanel.locator(".dl", { hasText: /sign_up/ }).last().click();
+  await livePanel.waitForSelector(".gtmtags li");
+  assert.match(await livePanel.innerText(".gtmtags li"), /GA4 event: sign_up \(#1\) · should have fired/);
+  await livePanel.close();
+  await liveTab.close();
 
   // The ai tagging server: connected for the site in the panel, its trace of the page's hit lands under that hit.
   const sstTab = await context.newPage();

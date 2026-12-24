@@ -7,6 +7,7 @@ import { redactBody, redactParams, redactPush, redactUrl, siteOf } from "../core
 import { splitRun } from "../core/frames.js";
 import { callersOf, containerOf, isContainerId } from "../core/containers.js";
 import { messages } from "../core/i18n.js";
+import { GA4_PATTERN } from "./testmode.js";
 
 /** The same caps as AuditSession's LOG_LIMITS and body budget, so a long recording cannot grow without bound. */
 export const LIMITS = { hits: 5000, dataLayerLog: 5000, network: 10000, containerLoads: 500, frameMessages: 1000, cookieLog: 500, cookieChanges: 2000 };
@@ -62,16 +63,25 @@ export const labelsFor = (lang) => {
   return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest };
 };
 
+/** Whose accounts a recording's hits reached: true, false, or "ga4" for a test mode that let only GA4's through. */
+function liveOf(testMode, network) {
+  if (!testMode) return true;
+  const sent = network.filter((c) => !c.blocked && typeof c.status === "number" && isCollectionEndpoint(c.url));
+  const ga4 = new RegExp(GA4_PATTERN, "i");
+  if (testMode === "ads" && sent.every((c) => ga4.test(c.url))) return "ga4";
+  return sent.length > 0;
+}
+
 /** Event kinds a recording stores; see extension/worker.js and extension/bridge.js. */
 export const KINDS = ["step", "request", "status", "push", "load", "message", "csp", "cookies", "page", "doc", "error"];
 
 /**
  * The run for one recording.
  * @param {object[]} events the recording's events in the order they were stored ({ t, seq, kind, ... })
- * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: boolean, labels?: { start: string, goal: string, note: string, consentTest: string } }} info
+ * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, labels?: { start: string, goal: string, note: string, consentTest: string } }} info
  *   providers: the platforms to check (src/parsers.js PROVIDERS keys), or null for every one seen. labels: the
  *   start step's name and the journey's goal and notes in the report's language (messages(lang).extension).
- *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js).
+ *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js); "ads": but GA4's.
  */
 export function buildRun(events, info) {
   const labels = { ...labelsFor("en"), ...info.labels };
@@ -281,7 +291,7 @@ export function buildRun(events, info) {
     cookieChanges,
     // A hand recording lets every hit through to the site's real accounts, and the report says so. In test mode it does
     // not, unless a hit got a real answer all the same (one from a service worker, which no tab rule covers).
-    live: !info.testMode || network.some((c) => !c.blocked && typeof c.status === "number" && isCollectionEndpoint(c.url)),
+    live: liveOf(info.testMode, network),
     containerLoads,
     containerScripts: [],
     // Unknown (left out) when the page was never read, so no check takes "none ran" from a recording that never looked.
