@@ -10,6 +10,8 @@ const USER_KEYS = new Set([
   "em", "ph", "fn", "ln", "ge", "db", "ct", "st", "zp", "country", "external_id", "uid", "user_id", "_uid",
   "email", "phone", "phone_number", "first_name", "last_name", "street", "city", "region", "postal_code", "zip",
   "sha256_email_address", "sha256_phone_number", "sha256_email", "sha256_phone", "email_address", "u_hem", "u_hpn",
+  // Segment and Mixpanel profiles.
+  "userid", "firstname", "lastname", "$user_id", "$email", "$phone", "$first_name", "$last_name", "$name",
 ]);
 // In dataLayer pushes, short names like "city" or "country" are often page data, so only
 // these names, values under a user data object, and email-like values are redacted there.
@@ -84,7 +86,7 @@ const emptyFound = () => ({ fields: [], plain: [] });
 
 // The site's own user ID (GA4 uid / user_id): a pseudonymous ID that GA4 expects as it is, not hashed. It is still
 // masked, but counts as plain personal data only when it is an email address or a phone number.
-const ID_KEY = /(^|\.)(uid|user_id|_uid)$/i;
+const ID_KEY = /(^|\.)(uid|\$?user_id|userid|_uid)$/i;
 const PHONE = /^(\+\d{7,15}|0\d{9,10})$/;
 const isContactValue = (v) => EMAIL.test(String(v).trim()) || PHONE.test(String(v).replace(/[\s()-]/g, ""));
 
@@ -112,11 +114,16 @@ function emptyFields(key, value) {
   });
 }
 
-/** Collects what was redacted: { fields: keys, plain: keys whose value was not hashed, empty: fields that held nothing }. */
+// Contact fields the ad platforms match on by SHA-256 alone. An MD5 (32 hex digits) or SHA-1 (40) there matches no one.
+const MATCH_KEY = /(^|[.[])(em|ph|fn|ln|email|email_address|phone|phone_number|sha256_email(_address)?|sha256_phone(_number)?)\]?$/i;
+const OTHER_HASH = /^([0-9a-f]{32}|[0-9a-f]{40})$/i;
+
+/** Collects what was redacted: { fields: keys, plain: keys whose value was not hashed, empty: fields that held nothing, misHashed: contact fields with another hash than SHA-256 }. */
 function note(found, key, value) {
   found.fields.push(key);
   const empty = emptyFields(key, value);
   if (empty.length) (found.empty ??= []).push(...empty);
+  if (MATCH_KEY.test(key) && OTHER_HASH.test(String(value).trim())) (found.misHashed ??= []).push(key);
   if (!NOTHING.includes(String(value).trim().toLowerCase()) && !looksHashed(value) && !PAGE_GEO.test(key) && (!ID_KEY.test(String(key)) || isContactValue(value))) found.plain.push(key);
   return marker(value);
 }
@@ -137,6 +144,18 @@ function redactUserJson(text, name, found, site) {
   return found.fields.length > before ? out : text;
 }
 
+/** Base64 JSON as text, or null: how older Mixpanel tags send data=. */
+export function base64Json(value) {
+  if (!/^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(value)) return null;
+  try {
+    const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return /^\s*[{[]/.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Redacts form-encoded parameters (a URL query or a GA4 body line). Returns null when nothing needed it. */
 function redactParamString(text, found, site) {
   const params = new URLSearchParams(text);
@@ -155,6 +174,11 @@ function redactParamString(text, found, site) {
         inner.append(ik, hide ? note(found, ik, iv) : iv);
       }
       out.append(k, inner.toString());
+    } else if (k === "data" && base64Json(v)) {
+      const plain = base64Json(v);
+      const text = redactUserJson(plain, k, found, site);
+      if (text !== plain) changed = true;
+      out.append(k, text === plain ? v : text);
     } else if (!isUserDataKey(k) && /^\s*[{[]/.test(v)) {
       const text = redactUserJson(v, k, found, site);
       if (text !== v) changed = true;

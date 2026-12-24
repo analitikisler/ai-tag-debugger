@@ -41,7 +41,7 @@ function frameOf(frameUrl, topUrl) {
   return { origin: o, party: siteOf(new URL(o).hostname) === siteOf(top.hostname) ? "site" : "third", parent: top.origin + top.pathname };
 }
 
-const userDataFrom = (found) => (found.fields.length ? { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}) } : null);
+const userDataFrom = (found) => (found.fields.length ? { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}), ...(found.misHashed?.length ? { misHashed: [...new Set(found.misHashed)] } : {}) } : null);
 
 /** userData { fields, plain, empty } for what redaction would replace in a hit, or null; the hit itself is left as it is. */
 function userDataOfHit(hit, userFields, site) {
@@ -60,7 +60,7 @@ function userDataOfPush(value, site) {
 /** The run's own words (the start step, the journey's goal and note) in a report language. */
 export const labelsFor = (lang) => {
   const m = messages(lang).extension;
-  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest };
+  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest, testPush: m.runTestPush };
 };
 
 /** Whose accounts a recording's hits reached: true, false, or "ga4" for a test mode that let only GA4's through. */
@@ -78,7 +78,7 @@ export const KINDS = ["step", "request", "status", "push", "load", "message", "c
 /**
  * The run for one recording.
  * @param {object[]} events the recording's events in the order they were stored ({ t, seq, kind, ... })
- * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, labels?: { start: string, goal: string, note: string, consentTest: string } }} info
+ * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, labels?: { start: string, goal: string, note: string, consentTest: string, testPush: string } }} info
  *   providers: the platforms to check (src/parsers.js PROVIDERS keys), or null for every one seen. labels: the
  *   start step's name and the journey's goal and notes in the report's language (messages(lang).extension).
  *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js); "ads": but GA4's.
@@ -104,6 +104,7 @@ export function buildRun(events, info) {
   const calls = new Map();
   const statuses = new Map();
   let cookieHashes = null;
+  let firstIdentity = null; // what the cookies said as recording started, before the first page
   let topUrl = info.site;
   let seq = 0;
   let bodyBytes = 0;
@@ -119,7 +120,10 @@ export function buildRun(events, info) {
     list.push(entry);
     return true;
   };
-  const step = (label, extra = {}) => steps.push({ index: steps.length, label, ...extra });
+  const step = (label, extra = {}) => {
+    steps.push({ index: steps.length, label, ...extra, ...(firstIdentity ? { identity: firstIdentity } : {}) });
+    firstIdentity = null;
+  };
 
   const errors = new Map(); // requestId -> the browser's name for why it failed
   const software = new Map(); // requestId -> the server software a response named
@@ -138,7 +142,7 @@ export function buildRun(events, info) {
       if (e.url) topUrl = e.url;
       // Two navigations to the same address in a row (a reload as recording starts) stay one step.
       if (last && e.action !== "manual" && last.url === e.url && last.action === e.action && e.t - last.t < 2000) continue;
-      step(String(e.label ?? "").slice(0, 120) || `Step ${steps.length}`, { t: e.t, action: e.action ?? "manual", ...(e.url ? { url: e.url } : {}), ...(e.consentTest ? { consentTest: e.consentTest } : {}) });
+      step(String(e.label ?? "").slice(0, 120) || `Step ${steps.length}`, { t: e.t, action: e.action ?? "manual", ...(e.url ? { url: e.url } : {}), ...(e.consentTest ? { consentTest: e.consentTest } : {}), ...(e.testPush ? { testPush: true } : {}) });
       continue;
     }
     // The cookie snapshot taken as recording starts belongs to the first page; anything else that comes before a
@@ -228,6 +232,8 @@ export function buildRun(events, info) {
     }
     if (e.kind === "cookies") {
       // Names and a short hash of each value only, as AuditSession.trackCookies keeps them.
+      if (e.identity && steps.length) steps[current()].identity = e.identity;
+      else if (e.identity) firstIdentity = e.identity;
       const seen = new Set(cookieLog.map((c) => `${c.domain}|${c.name}`));
       const now = new Map();
       for (const c of e.cookies ?? []) {
@@ -281,7 +287,7 @@ export function buildRun(events, info) {
     viewport: "desktop",
     goal: labels.goal,
     completed: true,
-    note: steps.some((s) => s.consentTest) ? `${labels.note} ${labels.consentTest}` : labels.note,
+    note: [labels.note, steps.some((s) => s.consentTest) && labels.consentTest, steps.some((s) => s.testPush) && labels.testPush].filter(Boolean).join(" "),
     ...splitRun({ hits, containerLoads, dataLayerLog }),
     steps,
     consentStep: null,

@@ -1,5 +1,5 @@
 // Turns raw network requests into normalized tracking hits.
-import { formText, isUserDataKey } from "./redact.js";
+import { base64Json, formText, isUserDataKey } from "./redact.js";
 // Each parser returns an array of hits (one request can carry several events,
 // e.g. a batched GA4 POST) or null when the request is not for that vendor.
 
@@ -484,6 +484,86 @@ export function parseOutbrain(url) {
   return [{ platform: "outbrain", name: q.get("name") || "(unnamed)", id: q.get("marketerId") || undefined, params, url }];
 }
 
+/** A property bag as hit parameters: single values as text, lists and objects as JSON. */
+const flat = (obj) => Object.fromEntries(Object.entries(obj && typeof obj === "object" ? obj : {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)]));
+/** The fields of a property bag that carry user data, as userFields. */
+const userIn = (obj) => Object.fromEntries(Object.entries(scalars(obj)).filter(([k, v]) => isUserDataKey(k) && v));
+const withUser = (hit, user) => (Object.keys(user).length ? { ...hit, userFields: user } : hit);
+
+/**
+ * The events in a JSON body: the body itself, a list, or the list under `key`. A long batch is cut at the size limit
+ * of a recording; the events before the cut are still read.
+ */
+function eventsOf(text, key) {
+  const whole = jsonOr(text ?? "", undefined);
+  if (whole !== undefined) return [whole?.[key] ?? whole].flat().filter((e) => e && typeof e === "object");
+  const t = String(text ?? "");
+  const list = /^\s*\[/.test(t) ? t.indexOf("[") : t.search(new RegExp(`"${key}"\\s*:\\s*\\[`));
+  const out = [];
+  let depth = 0, from = 0, quoted = false;
+  for (let i = list < 0 ? t.length : t.indexOf("[", list) + 1; i < t.length; i++) {
+    const c = t[i];
+    if (quoted) { if (c === "\\") i++; else if (c === '"') quoted = false; } else if (c === '"') quoted = true;
+    else if (c === "{") { if (!depth++) from = i; } else if (c === "}" && !--depth) out.push(jsonOr(t.slice(from, i + 1), {}));
+    else if (c === "]" && !depth) break;
+  }
+  return out;
+}
+
+const SEGMENT_CALLS = { t: "track", p: "page", i: "identify", g: "group", s: "screen", a: "alias", b: "batch" };
+/**
+ * Segment (analytics.js): one POST per call to /v1/t, /v1/p, /v1/i … (or the whole word), or a batch. Read off the
+ * requests analytics-next 1.84 makes, December 2026. @returns {Hit[] | null}
+ */
+export function parseSegment(url, postData) {
+  const u = new URL(url);
+  const m = u.pathname.match(/^\/v1\/(track|page|identify|group|screen|alias|batch|[tpigsab])\/?$/);
+  if (!m || !/^(api\.segment\.io|.+\.segmentapis\.com)$/.test(u.hostname)) return null;
+  const events = eventsOf(postData, "batch");
+  return (events.length ? events : [{}]).map((e) => {
+    const type = e.type ?? SEGMENT_CALLS[m[1]] ?? m[1];
+    const page = e.context?.page?.url;
+    return withUser({ platform: "segment", name: type === "track" ? e.event || "(unnamed)" : type, id: e.writeKey ?? jsonOr(postData ?? "", null)?.writeKey ?? undefined, params: { ...flat(e.properties), ...(page ? { page_location: page } : {}) }, url },
+      { ...userIn(e.traits), ...(e.userId ? { user_id: String(e.userId) } : {}) });
+  });
+}
+
+/** Amplitude: a JSON batch to /2/httpapi or /batch. Read off the requests its browser SDK 2.55 makes. @returns {Hit[] | null} */
+export function parseAmplitude(url, postData) {
+  const u = new URL(url);
+  if (!/^api2?\.(eu\.)?amplitude\.com$/.test(u.hostname) || !/^\/(2\/httpapi|httpapi|batch)\/?$/.test(u.pathname)) return null;
+  const key = /"api_key"\s*:\s*"([^"]+)"/.exec(postData ?? "")?.[1];
+  const events = eventsOf(postData, "events");
+  return (events.length ? events : [{}]).map((e) => {
+    // $set, $setOnce, $add …: what an identify call changes on the user.
+    const people = Object.assign({}, ...Object.values(e.user_properties ?? {}).filter((v) => v && typeof v === "object"));
+    return withUser({ platform: "amplitude", name: e.event_type || "(unnamed)", id: key, params: flat(e.event_properties), url }, { ...userIn(people), ...(e.user_id ? { user_id: String(e.user_id) } : {}) });
+  });
+}
+
+/**
+ * Mixpanel: /track, /engage (user profiles) and /groups, with the events as JSON or base64 JSON in data=. Read off the
+ * requests its browser SDK 2.88 makes. @returns {Hit[] | null}
+ */
+export function parseMixpanel(url, postData) {
+  const u = new URL(url);
+  const m = u.pathname.match(/^\/(track|engage|groups)\/?$/);
+  if (!m || !/^api(-js|-eu|-in)?\.mixpanel\.com$/.test(u.hostname)) return null;
+  const body = String(postData ?? "").trim();
+  const data = /^[{[]/.test(body) ? body : sentParams(u, body).get("data") ?? "";
+  const events = eventsOf(base64Json(data) ?? data, "events");
+  return (events.length ? events : [{}]).map((e) => {
+    if (m[1] !== "track") {
+      const op = Object.keys(e).find((k) => /^\$(set|set_once|add|append|union|remove|unset|delete)$/.test(k));
+      return withUser({ platform: "mixpanel", name: op ? `${m[1]} ${op}` : m[1], id: e.$token, params: {}, url }, { ...userIn(e[op]), ...(e.$user_id ? { user_id: String(e.$user_id) } : {}) });
+    }
+    const p = e.properties ?? {};
+    // The SDK's own fields ($os, mp_lib …) are left out; the rest is what the site sent.
+    const own = Object.fromEntries(Object.entries(p).filter(([k]) => !/^(\$|mp_)/.test(k) && !["token", "distinct_id", "time"].includes(k)));
+    return withUser({ platform: "mixpanel", name: e.event || "(unnamed)", id: p.token, params: { ...flat(own), ...(p.$current_url ? { page_location: String(p.$current_url) } : {}) }, url }, p.$user_id ? { user_id: String(p.$user_id) } : {});
+  });
+}
+
 const YANDEX_HOST = /^mc\.(yandex\.[a-z.]+|webvisor\.(org|com))$/;
 
 /**
@@ -555,6 +635,7 @@ const OTHER_BEACONS = [
   [/^ct\.pinterest\.com$/, /^\/(v3|user)/],
   [/^tr\.snapchat\.com$/, /^\//],
   [YANDEX_HOST, /^\/(watch|webvisor|clmap)\//],
+  [/^api(-js|-eu|-in)?\.mixpanel\.com$/, /^\/record\/?$/], // session replays
   [/^tk\.amazon-adsystem\.com$/, /^\/envelope/], // the hashed customer data of the Amazon Ad Tag
 ];
 
@@ -601,6 +682,9 @@ export const VENDORS = [
   { key: "amazon_ads", label: "Amazon Ads", hosts: /(^|\.)amazon-adsystem\.com$/, parse: parseAmazonAds },
   { key: "outbrain", label: "Outbrain", hosts: /(^|\.)(tr|amplify)\.outbrain\.com$/, parse: parseOutbrain },
   { key: "yandex_metrica", label: "Yandex Metrica", hosts: YANDEX_HOST, parse: parseYandex },
+  { key: "segment", label: "Segment", hosts: /(^|\.)(segment\.(io|com)|segmentapis\.com)$/, parse: parseSegment },
+  { key: "amplitude", label: "Amplitude", hosts: /(^|\.)amplitude\.com$/, parse: parseAmplitude },
+  { key: "mixpanel", label: "Mixpanel", hosts: /(^|\.)(mixpanel\.com|mxpnl\.com)$/, parse: parseMixpanel },
   { key: "doubleclick", label: "DoubleClick" },
   { key: "adsense", label: "Google AdSense", hosts: /(^|\.)googlesyndication\.com$/ },
 ];

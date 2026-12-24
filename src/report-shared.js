@@ -99,7 +99,7 @@ export function verdictHeadline({ findings = [], runs = [], metrics, lang = "en"
 
 const SEVERITY_ORDER_MD = { broken: 0, risk: 1, warning: 2, info: 3, ok: 4 };
 
-const PLATFORM_ORDER = ["ga4", "google_ads", "meta", "tiktok", "x", "linkedin", "microsoft_ads", "pinterest", "snapchat", "criteo", "reddit", "taboola", "outbrain", "amazon_ads", "klaviyo", "adobe", "matomo", "piwik_pro", "yandex_metrica", "clarity", "hotjar", "insider"];
+const PLATFORM_ORDER = ["ga4", "google_ads", "meta", "tiktok", "x", "linkedin", "microsoft_ads", "pinterest", "snapchat", "criteo", "reddit", "taboola", "outbrain", "amazon_ads", "klaviyo", "adobe", "matomo", "piwik_pro", "yandex_metrica", "clarity", "segment", "amplitude", "mixpanel", "hotjar", "insider"];
 export const platformLabel = (p) => PROVIDERS[p] ?? String(p).replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const platformRank = (p) => (PLATFORM_ORDER.includes(p) ? PLATFORM_ORDER.indexOf(p) : PLATFORM_ORDER.length);
 

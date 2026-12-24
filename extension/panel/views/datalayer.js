@@ -127,11 +127,26 @@ function pushRow(push, step, model) {
   const detail = el("div", { class: "detail", role: "group" },
     el("section", { class: "sec dlcard" },
       el("div", { class: "sec-h" }, upper(t.pushTitle(push.index + 1)), el("span", { class: "c", text: kind }),
-        el("span", { class: "r" }, button(t.copy, () => copy(JSON.stringify(v, null, 2)), { cls: "linkbtn" }))),
+        // A masked value would be sent as its mask, so masking has to be off for one that is hidden.
+        el("span", { class: "r" }, state.live && !gtag && !Array.isArray(push.value) && JSON.stringify(v) === JSON.stringify(push.value) ? button(t.testPushEdit, () => actions.editPush({ value: push.value, layer: push.layer }), { cls: "linkbtn" }) : null, button(t.copy, () => copy(JSON.stringify(v, null, 2)), { cls: "linkbtn" }))),
       el("pre", { class: "json" }, json(v, changedKeys(model, push))),
       firedLine(push, model)),
     containerSection(push, model));
   return [row, detail];
+}
+
+/** A push of the tester's own, as JSON: a new one or one the site made, to change and send again. */
+function testPushForm() {
+  const t = m().dataLayer;
+  const form = state.dl.test;
+  if (!state.live) return null;
+  if (!form) return el("div", { class: "acts testpush" }, button(t.testPush, () => actions.editPush(), { id: "testPush" }));
+  return el("section", { class: "sec testpush form" },
+    el("div", { class: "sec-h" }, upper(t.testPush), form.layer !== "dataLayer" ? el("span", { class: "c", text: form.layer }) : null),
+    el("textarea", { id: "testPushText", rows: "8", spellcheck: "false", "aria-label": t.testPush, oninput: (e) => { form.text = e.target.value; } }, form.text),
+    form.error ? el("p", { class: "small bad", role: "alert", text: t[form.error] }) : null,
+    el("p", { class: "small", text: state.recording?.testMode === "all" ? t.testPushHeld : t.testPushLive }),
+    el("div", { class: "acts" }, button(t.testPushSend, () => actions.testPush(), { id: "testPushSend", cls: "btn primary" }), button(t.testPushCancel, () => actions.editPush(false))));
 }
 
 export function dataLayerList(model) {
@@ -149,5 +164,5 @@ export function dataLayerList(model) {
       children: collapsed ? [] : pushes.flatMap((p) => pushRow(p, step, model)) }));
   }
   if (!model.pushes.length) out.push(el("div", { class: "empty-list", text: t.none }));
-  return el("div", { class: "list", role: "tree", "aria-label": m().tabs.dataLayer }, out);
+  return el("div", { class: "list", role: "tree", "aria-label": m().tabs.dataLayer }, testPushForm(), out);
 }

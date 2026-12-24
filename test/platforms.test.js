@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isCollectionEndpoint, parseTrackingRequest, providerOf } from "../src/parsers.js";
-import { redactUrl } from "../src/redact.js";
-import { canonicalEvent } from "../src/checks.js";
+import { redactBody, redactUrl } from "../src/redact.js";
+import { canonicalEvent, hasParam } from "../src/checks.js";
 
 const parse = (url, body = null) => parseTrackingRequest(url, body);
 const brief = (hits) => hits.map(({ platform, name, id, params }) => ({ platform, name, id, params }));
@@ -61,4 +61,49 @@ test("Yandex Metrica: the site's user ID inside browser-info is redacted", () =>
   assert.ok(!out.url.includes("customer77"));
   assert.match(new URL(out.url).searchParams.get("browser-info"), /^pv:1:uid:\[redacted.*:z:180$/);
   assert.equal(parse(out.url)[0].name, "pageview");
+});
+
+test("Segment: each call is a hit, with the write key, properties and the profile as user data", () => {
+  const context = { page: { url: "https://shop.test/thanks" } };
+  const [buy] = parse("https://api.segment.io/v1/t", JSON.stringify({ event: "Order Completed", type: "track", writeKey: "wk1", userId: "u1", properties: { order_id: "T1", revenue: 20, currency: "TRY", products: [{ product_id: "a" }] }, context }));
+  assert.deepEqual(brief([buy]), [{ platform: "segment", name: "Order Completed", id: "wk1", params: { order_id: "T1", revenue: "20", currency: "TRY", products: '[{"product_id":"a"}]', page_location: "https://shop.test/thanks" } }]);
+  assert.equal(canonicalEvent(buy.name), "purchase");
+  assert.equal(hasParam(buy, "transaction_id") && hasParam(buy, "value") && hasParam(buy, "items"), true);
+  assert.deepEqual(buy.userFields, { user_id: "u1" });
+  assert.deepEqual(parse("https://api.segment.io/v1/i", JSON.stringify({ type: "identify", traits: { email: "a@b.example", plan: "pro" } }))[0].userFields, { email: "a@b.example" });
+  assert.deepEqual(parse("https://events.eu1.segmentapis.com/v1/batch", JSON.stringify({ writeKey: "wk1", batch: [{ type: "page" }, { type: "track", event: "A" }] })).map((h) => `${h.id} ${h.name}`), ["wk1 page", "wk1 A"]);
+  assert.equal(parse("https://cdn.segment.com/v1/projects/wk1/settings"), null);
+});
+
+test("Amplitude: a batch is one hit per event, also when it was cut at the size limit", () => {
+  const url = "https://api2.amplitude.com/2/httpapi";
+  const event = (type, props = {}) => ({ user_id: "u1", event_type: type, event_properties: props });
+  const body = JSON.stringify({ api_key: "k1", events: [event("Sign Up", { plan: "a } \" b" }), { event_type: "$identify", user_properties: { $set: { email: "a@b.example" } } }, event("Last", { x: "long" })] });
+  const hits = parse(url, body);
+  assert.deepEqual(hits.map((h) => `${h.id} ${h.name}`), ["k1 Sign Up", "k1 $identify", "k1 Last"]);
+  assert.deepEqual(hits[0].params, { plan: "a } \" b" });
+  assert.deepEqual(hits[1].userFields, { email: "a@b.example" });
+  assert.deepEqual(parse(url, body.slice(0, -20)).map((h) => h.name), ["Sign Up", "$identify"]);
+  assert.equal(parse("https://sr-client-cfg.amplitude.com/config/k1"), null);
+});
+
+test("Mixpanel: events and profile updates, as JSON, base64 or a list, without the SDK's own fields", () => {
+  const event = { event: "Purchase", properties: { $os: "Windows", $current_url: "https://shop.test/", mp_lib: "web", time: 1, distinct_id: "u1", $user_id: "u1", value: 20, currency: "TRY", token: "tok1" } };
+  const want = [{ platform: "mixpanel", name: "Purchase", id: "tok1", params: { value: "20", currency: "TRY", page_location: "https://shop.test/" } }];
+  const url = "https://api-js.mixpanel.com/track/?verbose=1&ip=1&_=1";
+  for (const data of [JSON.stringify([event]), JSON.stringify(event), btoa(JSON.stringify(event))]) assert.deepEqual(brief(parse(url, new URLSearchParams({ data }).toString())), want);
+  const [set] = parse("https://api-eu.mixpanel.com/engage/", new URLSearchParams({ data: JSON.stringify([{ $set: { $email: "a@b.example", plan: "pro" }, $token: "tok1", $distinct_id: "u1" }]) }).toString());
+  assert.deepEqual([set.name, set.id, set.userFields], ["engage $set", "tok1", { $email: "a@b.example" }]);
+});
+
+test("user data in these requests is redacted, also inside base64", () => {
+  const profile = { $set: { $email: "a@b.example", $name: "Ada L" }, $user_id: "u-77" };
+  for (const data of [JSON.stringify(profile), btoa(JSON.stringify(profile))]) {
+    const text = decodeURIComponent(redactBody(new URLSearchParams({ data }).toString()).text);
+    assert.ok(!/a@b\.example|Ada|u-77/.test(text) && !text.includes(btoa("Ada L")), text);
+    assert.match(text, /redacted/);
+  }
+  const plain = `data=${encodeURIComponent(btoa('{"event":"A","n":1}'))}`;
+  assert.equal(redactBody(plain).text, plain, "data that holds none stays as sent");
+  assert.ok(!/u-77|Ada/.test(redactBody(JSON.stringify({ userId: "u-77", traits: { firstName: "Ada" } })).text));
 });

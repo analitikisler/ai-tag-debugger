@@ -9,7 +9,7 @@ import { parseTrackingRequest, cspCall, isCollectionEndpoint, providerOf, vendor
 import { formText, redactBody, redactParams, redactPush, redactUrl, siteOf } from "./redact.js";
 import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError, privateHostChecker } from "./guard.js";
 import { startEgressProxy } from "./egress.js";
-import { campaignParamsIn } from "./campaign.js";
+import { identityOf } from "./identity.js";
 import { detectCmpInPage } from "./cmp.js";
 import { callersOf, containerOf, containerVersion, isContainerId } from "./containers.js";
 import { frameInfo } from "./frames.js";
@@ -454,27 +454,7 @@ export function isTransientNavigationError(err, failedLoad) {
   return code === "timeout" || TRANSIENT_NET_ERRORS.test(code);
 }
 
-/**
- * What a step's analytics and ad cookies say, without keeping their values: the GA4 client id from _ga
- * (the cid GA4 hits carry anyway), whether _gcl_aw and _fbc hold the click ids the landing page was opened
- * with ("landing") or other ones ("other"), and whether _gcl_au and _fbp exist. Null when none of them do.
- */
-export function identityOf(cookies, landingUrl) {
-  const value = (name) => cookies.find((c) => c.name === name)?.value ?? "";
-  const sent = landingUrl ? campaignParamsIn(landingUrl) : {};
-  const out = {};
-  const ga = /^GA\d\.\d+\.(\d+\.\d+)$/.exec(value("_ga"));
-  if (ga) out.ga_client_id = ga[1];
-  // _gcl_aw is GCL.<time>.<gclid>; _fbc is fb.<n>.<time>.<fbclid>.
-  const aw = /^GCL\.\d+\.(.+)$/.exec(value("_gcl_aw"));
-  if (aw) out.gcl_aw = aw[1] === sent.gclid ? "landing" : "other";
-  const fbc = /^fb\.\d+\.\d+\.(.+)$/.exec(value("_fbc"));
-  if (fbc) out.fbc = fbc[1] === sent.fbclid ? "landing" : "other";
-  if (value("_gcl_au")) out.gcl_au = true;
-  if (value("_fbp")) out.fbp = true;
-  return Object.keys(out).length ? out : null;
-}
-
+export { identityOf };
 
 export class AuditSession {
   /**
@@ -845,7 +825,7 @@ export class AuditSession {
     const params = redactParams(hit.params, found, site);
     redactParams(userFields, found, site); // fields from the POST body that the hit doesn't keep
     if (!found.fields.length) return hit;
-    const userData = { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}) };
+    const userData = { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}), ...(found.misHashed?.length ? { misHashed: [...new Set(found.misHashed)] } : {}) };
     return this.opts.keepBodies ? { ...hit, userData } : { ...hit, url, params, userData };
   }
 

@@ -381,6 +381,19 @@ try {
   await livePanel.waitForSelector("#stop:not([hidden])");
   await liveTab.waitForLoadState("load");
   await liveTab.waitForTimeout(500);
+  // A push of the tester's own: bad JSON is refused, a good one reaches the page and is recorded as a step of its own.
+  await livePanel.click('[data-tab="dataLayer"]');
+  await livePanel.click("#testPush");
+  await livePanel.fill("#testPushText", "{event: 1}");
+  await livePanel.click("#testPushSend");
+  await livePanel.waitForSelector(".testpush .bad");
+  await livePanel.fill("#testPushText", '{"event": "tester_event", "n": 1}');
+  await livePanel.click("#testPushSend");
+  await livePanel.waitForSelector("text=Test push: tester_event");
+  await livePanel.waitForSelector("#testPush");
+  assert.equal(await liveTab.evaluate(() => window.dataLayer.filter((p) => p.event === "tester_event" && p.n === 1).length), 1);
+  await livePanel.locator(".dl", { hasText: /tester_event/ }).click();
+  await livePanel.waitForSelector("text=Edit and resend");
   await livePanel.click("#stop");
   await livePanel.click('[data-tab="dataLayer"]');
   await livePanel.locator(".dl", { hasText: /sign_up/ }).last().click();

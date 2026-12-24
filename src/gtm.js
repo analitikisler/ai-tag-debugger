@@ -46,6 +46,9 @@ function tagPlatform(tag, p) {
   if (/\bobapi\(|outbrain/.test(text)) return "outbrain";
   if (/\bamzn\(|amazon ad/.test(text)) return "amazon_ads";
   if (/\bym\(|yandex/.test(text)) return "yandex_metrica";
+  if (/\bamplitude\b/.test(text)) return "amplitude";
+  if (/\bmixpanel\b/.test(text)) return "mixpanel";
+  if (/cdn\.segment\.com/.test(text)) return "segment";
   return null;
 }
 

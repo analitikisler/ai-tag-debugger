@@ -16,9 +16,11 @@ export function platformsInPage() {
     meta: ["fbq", "_fbq"], tiktok: ["ttq"], adobe: ["_satellite", "s_c_il", "AppMeasurement"], matomo: ["_paq", "Matomo", "Piwik"],
     piwik_pro: ["_ppas", "ppms"], microsoft_ads: ["uetq", "UET"], linkedin: ["_linkedin_partner_id", "lintrk"], pinterest: ["pintrk"],
     snapchat: ["snaptr"], x: ["twq"], criteo: ["criteo_q"], klaviyo: ["klaviyo", "_learnq"], clarity: ["clarity"], hotjar: ["hj", "_hjSettings"],
-    reddit: ["rdt"], taboola: ["_tfa"], outbrain: ["obApi"], amazon_ads: ["amzn"], yandex_metrica: ["ym", "Ya"],
+    reddit: ["rdt"], taboola: ["_tfa"], outbrain: ["obApi"], amazon_ads: ["amzn"], yandex_metrica: ["ym", "Ya"], amplitude: ["amplitude"], mixpanel: ["mixpanel"],
   };
   for (const [key, names] of Object.entries(map)) if (names.some(has)) found.add(key);
+  // "analytics" is a common name; Segment's has a snippet version or a write key.
+  try { if (w.analytics?.SNIPPET_VERSION || w.analytics?._writeKey) found.add("segment"); } catch { /* a getter that throws */ }
   return [...found];
 }
 

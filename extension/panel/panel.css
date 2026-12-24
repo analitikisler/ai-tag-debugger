@@ -871,3 +871,10 @@ table.gcdt td.granted { color: var(--granted); } table.gcdt td.denied { color: v
 .ctest { padding: 10px 12px; }
 .ctest .acts { display: flex; gap: 8px; margin: 0 0 8px; }
 .subopt { margin-left: 26px; }
+.testpush { margin: 8px 12px; }
+.testpush textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: var(--fs-s)/17px var(--mono, monospace); resize: vertical; }
+.testpush .acts { display: flex; gap: 6px; margin-top: 8px; }
+.testpush .bad { color: var(--broken); }
+.testpush.form { padding: 0 10px 10px; }
+.testpush.form .sec-h { padding-left: 0; padding-right: 0; }
+.testpush.form p { margin: 8px 0 0; }

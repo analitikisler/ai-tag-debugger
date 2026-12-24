@@ -2,7 +2,7 @@
 
 [English](chrome-extension-privacy.md)
 
-Son güncelleme: 16 Aralık 2026. Yayımlayan: [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger) projesinin sahibi Analitik İşler.
+Son güncelleme: 24 Aralık 2026. Yayımlayan: [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger) projesinin sahibi Analitik İşler.
 
 ai tag debugger Chrome eklentisi, bir site gezilirken o sitenin analitik ve reklam izlemesini kaydeder ve kontrol eder. Kaydedilen her şey tarayıcıda kalır. Eklentinin hesabı, kendi analitiği ya da veri gönderdiği bir sunucusu yoktur.
 
@@ -13,7 +13,7 @@ Yalnızca kayıt sürerken ve yalnızca kaydedilen sekmede:
 - Sayfanın analitik ve reklam platformlarına (GA4, Google Ads, Meta, TikTok ve diğerleri) gönderdiği **izleme istekleri**: adresleri, içerikleri, başarılı olup olmadıkları ve olmadıysa nedeni (bir reklam engelleyici ya da sitenin kendi güvenlik politikası).
 - **Sayfanın dataLayer'ı** (sitenin etiketlerine ilettiği mesajlar) ve **Google etiketinin onay durumu**.
 - **Sayfanın adresi ve başlığı**, üzerinde çalışan etiket container'ları.
-- **Sitenin çerezlerinin adları.** Bir çerezin değeri asla saklanmaz; yalnızca değişip değişmediği anlaşılsın diye değerinin kısa, tek yönlü bir özeti (hash) tutulur.
+- **Sitenin çerezlerinin adları.** Bir çerezin değeri saklanmaz; yalnızca değişip değişmediği anlaşılsın diye değerinin kısa, tek yönlü bir özeti (hash) tutulur. Tek istisna, `_ga` çerezindeki GA4 istemci kimliğidir: her GA4 isteğinde de bulunan bu kimlik, aynı kalıp kalmadığını kontrol etmek için saklanır.
 
 Kaydedilen sekme dışında okunan tek şey: açık sekmelerin adresleri. Bunlara yalnızca bir Tag Manager önizleme sekmesini (`/gtm/debug?id=GTM-…` ile biten bir adres) fark edip panelde bağlanmayı önermek için bakılır. Yalnızca bu önizleme bağlantıları saklanır; diğer adresler saklanmaz.
 

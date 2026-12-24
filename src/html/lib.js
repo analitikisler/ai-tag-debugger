@@ -44,6 +44,9 @@ const PLATFORM_ART = {
   taboola: '<rect width="24" height="24" rx="5" fill="#0056F1"/><path d="M6 7h12M12 7v11" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>',
   amazon_ads: '<rect width="24" height="24" rx="5" fill="#232F3E"/><path d="M4.5 13.5c4.6 3.6 10.4 3.6 15 0" fill="none" stroke="#FF9900" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="8.5" r="2.4" fill="#fff"/>',
   outbrain: '<rect width="24" height="24" rx="5" fill="#EE6513"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="#fff" stroke-width="2.8"/>',
+  segment: '<rect width="24" height="24" rx="5" fill="#52BD94"/><path d="M6 9.5h9M9 14.5h9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
+  amplitude: '<rect width="24" height="24" rx="5" fill="#1E61F0"/><path d="M5 13h3l3-7 3 11 2-4h3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  mixpanel: '<rect width="24" height="24" rx="5" fill="#7856FF"/><circle cx="7" cy="12" r="2.6" fill="#fff"/><circle cx="13" cy="12" r="1.8" fill="#fff"/><circle cx="17.8" cy="12" r="1.2" fill="#fff"/>',
   yandex_metrica: '<rect width="24" height="24" rx="5" fill="#FC3F1D"/><path d="M7.5 5.5L12 13v5.5M16.5 5.5L12 13" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>',
   clarity: '<rect width="24" height="24" rx="5" fill="#0078D4"/><path d="M12 5a7 7 0 100 14M12 9a3 3 0 100 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
 };

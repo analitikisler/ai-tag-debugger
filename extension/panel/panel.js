@@ -627,6 +627,26 @@ Object.assign(actions, {
     await refresh();
   },
   async consentTest(granted) { if (state.live) await send({ type: "consentTest", tabId: state.tab.id, granted }); },
+  /** Opens the test push form, with a push to start from, or closes it. */
+  editPush(from = null) {
+    const layers = state.events.filter((e) => e.kind === "push").map((e) => e.entry?.layer ?? "dataLayer");
+    state.dl.test = from === false ? null : { text: JSON.stringify(from?.value ?? { event: "" }, null, 2), layer: from?.layer ?? layers.at(-1) ?? "dataLayer", error: null };
+    render();
+    document.getElementById("testPushText")?.focus();
+  },
+  async testPush() {
+    const form = state.dl.test;
+    if (!state.live || !form) return;
+    let value = null;
+    try { value = JSON.parse(form.text); } catch { /* said below */ }
+    if (!value || typeof value !== "object" || Array.isArray(value)) form.error = "testPushInvalid";
+    else {
+      const res = await send({ type: "testPush", tabId: state.tab.id, layer: form.layer, value });
+      if (res?.ok) state.dl.test = null;
+      else form.error = "testPushFailed";
+    }
+    render();
+  },
   async stop() {
     if (!state.live) return;
     state.stopping = true;

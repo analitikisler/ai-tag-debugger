@@ -2,7 +2,7 @@
 // They run without any API call; the AI model only explains the results.
 
 import { messages } from "./i18n.js";
-import { isOwnAddress } from "./redact.js";
+import { isOwnAddress, siteOf } from "./redact.js";
 import { campaignParamsIn } from "./campaign.js";
 import { CONSENT_SIGNALS, PROVIDERS, providerLabel } from "./parsers.js";
 import { decodeGa4Item } from "./glossary.js";
@@ -264,6 +264,30 @@ export function routePageViews(run) {
   });
   return out;
 }
+
+const siteOfUrl = (url) => { try { return siteOf(new URL(url).hostname); } catch { return null; } };
+const siteOfHit = (hit) => siteOfUrl(hit?.params?.page_location ?? hit?.pageUrl);
+
+/** Where one GA4 property went on under another client ID on another site. Hits without storage get a fresh ID anyway. */
+export function domainSplits(hits) {
+  const last = new Map(); // property -> the site and client ID of its last hit
+  const out = [];
+  for (const hit of hits) {
+    const cid = hit.protocol?.cid;
+    const site = siteOfHit(hit);
+    if (hit.platform !== "ga4" || !hit.id || !cid || !site || hit.frame || hit.consent?.analytics_storage === "denied") continue;
+    const before = last.get(hit.id);
+    if (before && before.site !== site && before.cid !== cid && !out.some((s) => s.hit.id === hit.id && s.to === site)) out.push({ from: before.site, to: site, fromCid: before.cid, hit });
+    last.set(hit.id, { site, cid });
+  }
+  return out;
+}
+
+// The platforms that match a conversion to a person by the customer data sent with it.
+const MATCHES_PEOPLE = new Set(["meta", "tiktok", "google_ads"]);
+const isMatchable = (hit) => ["purchase", "lead", "generatelead"].includes(canonicalEvent(hit.name)) || (hit.platform === "google_ads" && /^conversion/.test(hit.name) && (hasParam(hit, "value") || hasParam(hit, "transaction_id")));
+// Tools meant to hold the customer's own profile: an email address there is the setup, not a leak.
+const HOLDS_PROFILES = new Set(["segment", "amplitude", "mixpanel"]);
 
 /** The page load a hit came from: GA4's page load id (_p) when it has one, else the page address. */
 export function pageOf(hit) {
@@ -735,6 +759,12 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     }
   }
 
+  // One property on two sites of the same visit, with a new client ID on the second: the link between them lost it.
+  const splits = domainSplits(run.hits);
+  for (const s of splits.slice(0, 3)) {
+    findings.push({ ...base, severity: "warning", check: "cross_domain_split", platform: "ga4", event: s.hit.name, step: stepLabel(s.hit.step), detail: d.crossDomainSplit(s.from, s.to, s.hit.id), evidence: `${s.from} cid=${s.fromCid} -> ${s.to} cid=${s.hit.protocol.cid}` });
+  }
+
   // Cookies that carry the visit from page to page. Captures from before cookies were tracked per step have no cookieChanges.
   if (run.cookieChanges) {
     // A Google Ads tag keeps the landing gclid in _gcl_aw, so a later conversion can be tied to the click. GA4 alone
@@ -747,17 +777,27 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     if (gclid && adsTag && adStorage && !run.steps.some((st) => st.identity?.gcl_aw === "landing")) {
       findings.push({ ...base, severity: "warning", check: "gclid_not_stored", platform: "google_ads", step: stepLabel(landing.step), detail: d.gclidNotStored() });
     }
+    // A second GA4 setup, or a tag with its own client_id, sends another ID than the cookie holds. Not judged when a
+    // server container keeps the ID (FPID), a tag uses its own cookie prefix, or storage was denied (a fresh ID each time).
+    const cookieIds = new Set(run.steps.map((st) => st.identity?.ga_client_id).filter(Boolean));
+    const ownId = (run.cookieLog ?? []).some((c) => /^FP(ID|LC)$|._ga$/.test(c.name));
+    const stray = cookieIds.size && !ownId ? run.hits.find((h) => h.platform === "ga4" && !h.frame && h.protocol?.cid && !cookieIds.has(h.protocol.cid) && h.consent?.analytics_storage !== "denied" && siteOfHit(h) === siteOfHit(run.hits[0])) : null;
+    if (stray && splits.length === 0) {
+      findings.push({ ...base, severity: "warning", check: "client_id_mismatch", platform: "ga4", event: stray.name, step: stepLabel(stray.step), detail: d.clientIdMismatch(stray.name, stray.id), evidence: `cid=${stray.protocol.cid}, _ga ${[...cookieIds].join(", ")}` });
+    }
     // A GA4 client id that changes mid-visit splits it into two users. A reject in between may rightly clear the cookie.
     let seen = null;
     for (const st of run.steps) {
       const cid = st.identity?.ga_client_id;
       if (!cid) continue;
       const rejectedBetween = run.rejectStep != null && run.rejectStep > seen?.step && run.rejectStep <= st.index;
-      if (seen && cid !== seen.cid && !rejectedBetween) {
+      // On another site the cookie is another one; domainSplits() judges that.
+      const moved = seen?.url && st.url && siteOfUrl(seen.url) !== siteOfUrl(st.url);
+      if (seen && cid !== seen.cid && !rejectedBetween && !moved) {
         findings.push({ ...base, severity: "warning", check: "client_id_changed", platform: "ga4", step: stepLabel(st.index), detail: d.clientIdChanged(stepLabel(seen.step), stepLabel(st.index)), evidence: `_ga ${seen.cid} -> ${cid}` });
         break;
       }
-      seen = { cid, step: st.index };
+      seen = { cid, step: st.index, url: st.url };
     }
   }
 
@@ -879,7 +919,7 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
       url = decodeURIComponent(hit.url);
     } catch { /* malformed % sequence, e.g. "50%": search the raw URL */ }
     // User data for ad matching is redacted at capture; userData.plain lists the fields that were not hashed.
-    if (hit.userData?.plain?.length) {
+    if (hit.userData?.plain?.length && !HOLDS_PROFILES.has(hit.platform)) {
       piiSeen.add(legalKey(hit));
       findings.push({ ...base, severity: "risk", check: "pii", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.piiUnhashed(hit.platform, hit.name, hit.userData.plain)) });
     } else if (visitorEmailIn(url + " " + JSON.stringify(hit.params), hit)) {
@@ -894,6 +934,24 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     if (!hit.userData?.empty?.length || emptySeen.has(legalKey(hit))) continue;
     emptySeen.add(legalKey(hit));
     findings.push({ ...base, severity: "warning", check: "user_data_empty", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.userDataEmpty(hit.platform, hit.name, hit.userData.empty)) });
+  }
+
+  // Hashed, but not with SHA-256. Criteo takes MD5 as well.
+  const hashSeen = new Set();
+  for (const hit of legalHits) {
+    if (!hit.userData?.misHashed?.length || hit.platform === "criteo" || HOLDS_PROFILES.has(hit.platform) || hashSeen.has(legalKey(hit))) continue;
+    hashSeen.add(legalKey(hit));
+    findings.push({ ...base, severity: "warning", check: "user_data_hash", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.userDataHash(hit.platform, hit.name, hit.userData.misHashed)) });
+  }
+
+  // Conversions that went out with no customer data on any hit of the platform. A server copy may carry it, so info.
+  for (const platform of MATCHES_PEOPLE) {
+    const sent = run.hits.filter((h) => h.platform === platform);
+    const conversion = sent.find((h) => isMatchable(h) && h.consent?.ad_user_data !== "denied");
+    // Google also sends enhanced conversions in a request of their own.
+    const apart = platform === "google_ads" && (run.network ?? []).some((c) => /\/pagead\/form-data\//.test(c.url));
+    if (!conversion || apart || sent.some((h) => h.userData?.fields?.length)) continue;
+    findings.push({ ...base, severity: "info", check: "user_data_missing", platform, event: conversion.name, step: stepLabel(conversion.step), detail: d.userDataMissing(platform, conversion.name) });
   }
 
   // Unhashed user data in the dataLayer. Valid for GTM enhanced conversions (Google hashes it

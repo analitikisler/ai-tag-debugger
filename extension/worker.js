@@ -3,6 +3,7 @@
 // it arrives. Chrome stops an idle worker after about 30 seconds, so nothing that matters lives only in memory:
 // which tabs are recording is in chrome.storage.session, the events are in IndexedDB.
 import { providerOf } from "./core/parsers.js";
+import { identityOf } from "./core/identity.js";
 import { siteOf } from "./core/redact.js";
 import { messages } from "./core/i18n.js";
 import { containersInPage, googleConsentStateInPage, pageProblemInPage } from "./core/page-hook.js";
@@ -88,7 +89,7 @@ async function hashOf(value) {
 }
 
 /**
- * The site's cookies by name and domain, with a short hash of each value so a change shows but the value never leaves.
+ * The site's cookies by name and domain, with a short hash of each value so a change shows but the value stays out.
  * HttpOnly and the expiry come along: a server container's cookies (FPID) are HttpOnly, which is how the panel tells
  * them from the ones a tag wrote in the page.
  */
@@ -103,7 +104,9 @@ async function snapshotCookies(rec, tabId, url) {
     if (/^gtm_(auth|debug|preview)$/.test(c.name)) continue;
     out.push({ name: c.name, domain: c.domain, hash: await hashOf(c.value), httpOnly: c.httpOnly, secure: c.secure, ...(c.expirationDate ? { expirationDate: Math.round(c.expirationDate) } : {}) });
   }
-  await record(rec, { kind: "cookies", cookies: out }, tabId);
+  // The GA4 client ID, which every GA4 hit carries as well: a change during the visit splits it into two users.
+  const id = identityOf(cookies)?.ga_client_id;
+  await record(rec, { kind: "cookies", cookies: out, ...(id ? { identity: { ga_client_id: id } } : {}) }, tabId);
 }
 
 /**
@@ -549,6 +552,14 @@ function sendConsentInPage(value) {
   gtag("consent", "update", { ad_storage: value, analytics_storage: value, ad_user_data: value, ad_personalization: value });
 }
 
+/** Runs in the page: one push to a dataLayer the page already has, as the site's own code would make it. */
+function pushInPage(name, value) {
+  const layer = window[name];
+  if (!layer || typeof layer.push !== "function") return false;
+  layer.push(value);
+  return true;
+}
+
 async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null } = {}) {
   const u = new URL(url);
   const map = await active();
@@ -657,6 +668,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await record(a.rec, { kind: "step", action: "manual", consentTest: granted ? "granted" : "denied", label: messages(await language()).extension.stepConsentTest(granted) }, msg.tabId);
       await chrome.scripting.executeScript({ target: { tabId: msg.tabId, frameIds: [0] }, world: "MAIN", func: sendConsentInPage, args: [granted ? "granted" : "denied"] });
       return { ok: true };
+    }
+    if (msg.type === "testPush") {
+      const a = await recordingFor(msg.tabId);
+      const { value } = msg;
+      const layer = String(msg.layer ?? "dataLayer");
+      if (!a || !value || typeof value !== "object" || Array.isArray(value) || !/^[\w$]{1,60}$/.test(layer)) return { ok: false };
+      await readPage(a.rec, msg.tabId).catch(() => {});
+      // Its own step, marked: what follows comes from the tester, so it doesn't show that the site pushes this itself.
+      await record(a.rec, { kind: "step", action: "manual", testPush: true, label: messages(await language()).extension.stepTestPush(String(value.event ?? "").slice(0, 60)) }, msg.tabId);
+      const [done] = await chrome.scripting.executeScript({ target: { tabId: msg.tabId, frameIds: [0] }, world: "MAIN", func: pushInPage, args: [layer, value] }).catch(() => []);
+      return { ok: done?.result === true };
     }
     if (msg.type === "state") return { recording: await recordingFor(msg.tabId) };
     // The ai tagging server for a site: test and save, forget, or say which one is saved (never its token).

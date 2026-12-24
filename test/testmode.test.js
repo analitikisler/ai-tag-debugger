@@ -63,6 +63,13 @@ https://trc-events.taboola.com/123/log/3/unip?x=1&en=purchase
 https://s.amazon-adsystem.com/iu3?pid=1&event=PageView
 https://aax-eu.amazon-adsystem.com/s/iu3?pid=1&event=PageView&ts=1
 https://tk.amazon-adsystem.com/envelope
+https://api.segment.io/v1/t
+https://events.eu1.segmentapis.com/v1/batch
+https://api2.amplitude.com/2/httpapi
+https://api.eu.amplitude.com/2/httpapi
+https://api-js.mixpanel.com/track/?verbose=1
+https://api-eu.mixpanel.com/engage/?ip=1
+https://api-js.mixpanel.com/record/?a=1
 https://tr.outbrain.com/unifiedPixel?marketerId=1&name=PAGE_VIEW
 https://mc.yandex.ru/watch/123?page-url=a
 https://mc.yandex.com/watch/123/1?page-url=a
@@ -91,6 +98,9 @@ https://www.redditstatic.com/ads/pixel.js
 https://cdn.taboola.com/libtrc/unip/1/tfa.js
 https://amplify.outbrain.com/cp/obtp.js
 https://c.amazon-adsystem.com/aat/amzn.js
+https://cdn.segment.com/v1/projects/wk/settings
+https://sr-client-cfg.amplitude.com/config/k
+https://api-js.mixpanel.com/flags/?a=1
 https://mc.yandex.ru/metrika/tag.js
 https://static.klaviyo.com/onsite/js/klaviyo.js
 https://notgoogle-analytics.com/x`.split("\n");

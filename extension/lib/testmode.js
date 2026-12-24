@@ -43,6 +43,9 @@ export const COLLECTION_PATTERNS = [
   at("(s|aax-(eu|fe))\\.amazon-adsystem\\.com", "/(s/)?iu3/?\\?([^#]*&)?event="),
   at("tk\\.amazon-adsystem\\.com", "/envelope"),
   at("tr\\.outbrain\\.com", "/unifiedpixel/?\\?([^#]*&)?name="),
+  ...["api\\.segment\\.io", `${ANY}\\.segmentapis\\.com`].map((host) => at(host, `/v1/(track|page|identify|group|screen|alias|batch|[tpigsab])${END}`)),
+  at("api2?\\.(eu\\.)?amplitude\\.com", `/(2/httpapi|httpapi|batch)${END}`),
+  at("api(-js|-eu|-in)?\\.mixpanel\\.com", `/(track|engage|groups|record)${END}`),
   at(`mc\\.(yandex\\.[a-z.]+|webvisor\\.(org|com))`, "/(watch|webvisor|clmap)/"),
 ];
 

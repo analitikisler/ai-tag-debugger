@@ -2,7 +2,7 @@
 
 [Türkçe](chrome-extension-privacy.tr.md)
 
-Last updated: 16 December 2026. Publisher: Analitik İşler, the maintainers of [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger).
+Last updated: 24 December 2026. Publisher: Analitik İşler, the maintainers of [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger).
 
 The ai tag debugger Chrome extension records the analytics and advertising tracking of a website while you browse it, and checks it. Everything it records stays in your browser. It has no account, no analytics of its own and no server of ours to send anything to.
 
@@ -13,7 +13,7 @@ Only while you are recording, and only in the tab you are recording:
 - **Tracking requests** the page sends to analytics and ad platforms (GA4, Google Ads, Meta, TikTok and others): their addresses and contents, and whether they succeeded, or why not (an ad blocker, or the site's own security policy).
 - **The page's dataLayer** (the messages the site passes to its tags) and the **Google tag's consent state**.
 - **The page's address and title**, and which tag containers ran on it.
-- **The site's cookies by name.** A cookie's value is never kept: only a short one-way hash of it, so the extension can tell that a cookie changed.
+- **The site's cookies by name.** A cookie's value is not kept, only a short one-way hash of it, so the extension can tell that a cookie changed. The one exception is the GA4 client ID in the `_ga` cookie, which every GA4 request carries as well: it is kept to check that it stays the same.
 
 One thing it reads outside the recorded tab: the addresses of open tabs, to notice a Tag Manager preview tab (an address ending in `/gtm/debug?id=GTM-…`), so the panel can offer to connect it. Only such preview links are kept; other addresses are not.
 

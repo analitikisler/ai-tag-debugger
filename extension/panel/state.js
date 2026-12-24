@@ -10,7 +10,7 @@ export const state = {
   filter: { search: "", on: null, extra: new Set(), sentTo: "any" }, // on: platforms pressed (null = the selected ones)
   open: new Set(), openSteps: new Set(), closedSteps: new Set(), openItems: new Set(), compare: new Set(), openSecs: new Set(),
   detailView: "readable", groupsOpen: {}, paramFilter: "",
-  dl: { search: "", hideGtm: true, showFired: true, open: new Set() },
+  dl: { search: "", hideGtm: true, showFired: true, open: new Set(), test: null },
   diff: null, // { rec, base, when, result | error }: the open recording compared with an earlier one
   findingsFilter: null, passedOpen: false, analysis: null, analysisError: false,
   history: { all: false, list: [], undo: null },
