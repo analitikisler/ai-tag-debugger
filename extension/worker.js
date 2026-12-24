@@ -10,6 +10,7 @@ import { detectCmpInPage } from "./core/cmp.js";
 import { bodyText } from "./lib/body.js";
 import { addEvents, deleteRecording, prune, putRecording, getRecording } from "./lib/store.js";
 import { POLL_LIMIT, isTraceList, matchTrace, mayMatch, serverOrigin, slimTrace } from "./lib/server.js";
+import { isLocalAnswer, rulesFor } from "./lib/testmode.js";
 import { addMessages, freshen, parseMemo, previewLink, previewQuery, sessionOf, traceOf } from "./lib/sgtm.js";
 
 const SCRIPT_IDS = ["aitd-bridge", "aitd-hook"];
@@ -225,12 +226,14 @@ const softwareOf = (headers) => {
   const v = headers?.find((h) => h.name.toLowerCase() === "x-tagging-server")?.value ?? "";
   return /^[\w.-]{1,40}$/.test(v) ? v : null;
 };
-const onDone = (details, status, { software = null, error = null } = {}) => {
+const onDone = (details, status, { software = null, error = null, local = false } = {}) => {
   if (!recorded.has(details.requestId)) return;
   recorded.delete(details.requestId);
-  recordingFor(details.tabId).then((a) => a && record(a.rec, { kind: "status", requestId: details.requestId, status, ...(software ? { software } : {}), ...(error ? { error } : {}) })).catch(() => {});
+  recordingFor(details.tabId).then((a) => a && record(a.rec, { kind: "status", requestId: details.requestId, status, ...(software ? { software } : {}), ...(error ? { error } : {}), ...(local ? { local } : {}) })).catch(() => {});
 };
 chrome.webRequest.onCompleted.addListener((d) => onDone(d, d.statusCode, { software: softwareOf(d.responseHeaders) }), { urls: ["http://*/*", "https://*/*"] }, ["responseHeaders"]);
+// Test mode's own answer. Chrome then reports the redirected request as aborted, which must not replace this.
+chrome.webRequest.onBeforeRedirect.addListener((d) => { if (isLocalAnswer(d.redirectUrl)) onDone(d, 204, { local: true }); }, { urls: ["http://*/*", "https://*/*"] });
 // A request the browser cancelled (a goodbye hit as the page is left, a page that navigated away) is "aborted": it may
 // well have been sent, and it says nothing about the site's setup, so it is no failure. Neither is an answer the
 // browser kept from the page (opaque response or cross-origin rules): the platform had the request by then.
@@ -531,20 +534,38 @@ async function connectServer(rec, host) {
   return srv.url;
 }
 
-async function start(tabId, url, providers = null, { reload = true, clearCookies = false } = {}) {
+/** Answers the tab's tracking requests here from now on, or stops doing so. */
+async function setTestMode(tabId, on) {
+  const rules = await chrome.declarativeNetRequest.getSessionRules();
+  const removeRuleIds = rules.filter((r) => r.condition.tabIds?.includes(tabId)).map((r) => r.id);
+  const addRules = on ? rulesFor(tabId, Math.max(0, ...rules.map((r) => r.id)) + 1) : [];
+  if (removeRuleIds.length || addRules.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
+}
+
+/** The Google consent update a banner sends, for all signals at once. Runs in the page. */
+function sendConsentInPage(value) {
+  const layer = (window.dataLayer ??= []);
+  const gtag = typeof window.gtag === "function" ? window.gtag : function () { layer.push(arguments); };
+  gtag("consent", "update", { ad_storage: value, analytics_storage: value, ad_user_data: value, ad_personalization: value });
+}
+
+async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = false } = {}) {
   const u = new URL(url);
   const map = await active();
   if (map[tabId]) return { rec: map[tabId].rec };
+  // First, and not caught: a recording that promised to keep test hits out must not start without the rules.
+  await setTestMode(tabId, testMode);
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const host = u.hostname.replace(/^www\./, "");
   const rec = `${host}/${stamp}`;
   const { plans = {}, containers = {} } = await chrome.storage.local.get(["plans", "containers"]);
-  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null });
+  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null, ...(testMode ? { testMode } : {}) });
   await prune(host);
   // With a reload the recording starts when the new page commits (see arm); without one it starts now.
-  const server = await connectServer(rec, host).catch(() => null);
+  // In test mode no hit reaches the server container, so there is nothing to follow there.
+  const server = testMode ? null : await connectServer(rec, host).catch(() => null);
   map[tabId] = { rec, origin: u.origin, host, armed: !(reload || clearCookies), ...(server ? { server } : {}) };
   await setActive(map);
   if (clearCookies) await clearSite(u.origin);
@@ -583,6 +604,7 @@ async function stop(tabId) {
   }
   delete map[tabId];
   await setActive(map);
+  await setTestMode(tabId, false).catch(() => {});
   const recording = await getRecording(a.rec);
   if (recording) await putRecording({ ...recording, stoppedAt: Date.now() });
   chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
@@ -608,7 +630,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // From the panel, an extension page: only those may start or stop a recording, never a web page's content script.
   if (!fromExtensionPage) return false;
   const run = async () => {
-    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true });
+    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: msg.testMode === true });
     // Start over: stop, then keep the recording in History or delete it, and optionally clear the site's cookies.
     if (msg.type === "reset") {
       const { rec } = await stop(msg.tabId);
@@ -624,6 +646,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       // The step that ends gets the page's state as it was, the way the CLI reads it at the end of each step.
       await readPage(a.rec, msg.tabId).catch(() => {});
       await record(a.rec, { kind: "step", action: "manual", label: String(msg.label ?? "").slice(0, 120) }, msg.tabId);
+      return { ok: true };
+    }
+    if (msg.type === "consentTest") {
+      const a = await recordingFor(msg.tabId);
+      if (!a) return { ok: false };
+      const granted = msg.granted === true;
+      await readPage(a.rec, msg.tabId).catch(() => {});
+      // Its own step, marked: the choice came from the tester, so it says nothing about the site's banner.
+      await record(a.rec, { kind: "step", action: "manual", consentTest: granted ? "granted" : "denied", label: messages(await language()).extension.stepConsentTest(granted) }, msg.tabId);
+      await chrome.scripting.executeScript({ target: { tabId: msg.tabId, frameIds: [0] }, world: "MAIN", func: sendConsentInPage, args: [granted ? "granted" : "denied"] });
       return { ok: true };
     }
     if (msg.type === "state") return { recording: await recordingFor(msg.tabId) };

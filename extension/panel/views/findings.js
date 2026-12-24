@@ -1,9 +1,10 @@
 // The Findings tab (§8): the verdict with its score, the finding cards worst first, the checks that passed, plan
 // coverage, the platforms recorded but not checked, and the report and exports. Before Stop: the live warnings.
 import { state, m, all, render, actions } from "../state.js";
-import { el, icon, button, upper, when } from "../ui.js";
+import { el, icon, button, copy, upper, when } from "../ui.js";
 import { PROVIDERS } from "../../core/parsers.js";
 import { stepNo, stepInfo } from "./common.js";
+import { ticketText } from "../../lib/ticket.js";
 
 const SEVERITIES = ["broken", "risk", "warning", "info"];
 const firstSentence = (s) => String(s ?? "").match(/^.*?[.!?](?=\s|$)/s)?.[0] ?? String(s ?? "");
@@ -109,12 +110,19 @@ function findingCard(f, model, showFix) {
   const title = firstSentence(detail);
   const rest = detail.slice(title.length).trim() || all().consequence[f.check] || "";
   const fix = showFix ? all().fix[f.check] : null;
+  const ticket = () => copy(ticketText({
+    title, text: rest, severity: sev[f.severity], fix: all().fix[f.check],
+    platform: f.platform ? PROVIDERS[f.platform] ?? f.platform : null, event: f.event, step: step ? stepInfo(step).title : f.step,
+    page: step?.url ?? state.recording.site, request: row?.e.url, when: new Date(row?.t ?? state.recording.startedAt).toLocaleString(state.lang),
+    tags: f.gtm?.map((tag) => (tag.evaluation ? `${tag.name}: ${tag.evaluation.why}` : tag.name)),
+  }, m().ticket));
   return el("article", { class: `find ${f.severity}` },
     el("div", { class: "top" }, el("span", { class: `sevlab ${f.severity}`, text: upper(sev[f.severity]) }), where,
       row ? el("button", { class: "goto", type: "button", onclick: () => actions.showRow(row.key) }, t.showHit, icon("chev-r", "s")) : null),
     el("h4", { text: title }), rest ? el("p", { text: rest }) : null,
     gtmLines(f),
-    fix ? el("div", { class: "fix" }, el("b", { text: t.fix }), ` ${fix}`) : null);
+    fix ? el("div", { class: "fix" }, el("b", { text: t.fix }), ` ${fix}`) : null,
+    f.severity === "info" ? null : button(t.copyTicket, ticket, { cls: "linkbtn muted ticket" }));
 }
 
 function unselectedCard(keys) {

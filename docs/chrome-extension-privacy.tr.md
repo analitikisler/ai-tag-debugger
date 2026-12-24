@@ -51,6 +51,7 @@ Kayda başlarken "Önce bu sitenin çerezlerini temizle" işaretlenirse ya da ba
 | `scripting` | Kaydedilen sayfadaki dataLayer'ı, onay durumunu ve container'ları okumak için. |
 | `cookies` | Onayı kontrol etmek üzere kaydedilen sitenin çerezlerini adlarıyla listelemek; sunucu tarafı GTM önizleme çerezlerini yazıp silmek için. |
 | `browsingData` | Bir sitenin çerezlerini ve depolamasını, yalnızca istendiğinde temizlemek için. |
+| `declarativeNetRequestWithHostAccess` | Yalnızca "Test isteklerini gerçek hesaplara gönderme" işaretlendiğinde ve yalnızca kayıt durana kadar, kaydedilen sekmenin izleme isteklerini göndermek yerine tarayıcıda yanıtlamak için. |
 | `tabs` | Kaydedilen sekmeyi ve açılan bir Tag Manager önizleme sekmesini bulup panelde bağlanmayı önermek için. |
 | `sidePanel` | Eklentiyi Chrome'un yan panelinde göstermek için. |
 | `storage`, `unlimitedStorage` | Kayıtları ve ayarları tarayıcıda saklamak için. |

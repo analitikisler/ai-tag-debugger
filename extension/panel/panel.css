@@ -867,3 +867,6 @@ table.gcdt td.granted { color: var(--granted); } table.gcdt td.denied { color: v
 .diff .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .diff h4 { margin: 10px 0 2px; font: 600 var(--fs-s)/17px var(--font); }
 .diff ul { margin: 0; padding-left: 16px; color: var(--fg-2); line-height: 18px; overflow-wrap: anywhere; }
+.find .ticket { margin-top: 8px; font-size: var(--fs-xs); }
+.ctest { padding: 10px 12px; }
+.ctest .acts { display: flex; gap: 8px; margin: 0 0 8px; }

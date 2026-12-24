@@ -133,6 +133,14 @@ function cookieChips(list, bad, serverNames) {
     serverNames.has(c.name) ? el("span", { class: "srv", text: m().consent.server }) : null)));
 }
 
+/** While recording, a page with Google consent mode: send it the update a banner would. */
+function testCard() {
+  const c = m().consent;
+  return card(c.testTitle, { body: el("div", { class: "ctest" }, el("div", { class: "acts" },
+    button(c.testGrant, () => actions.consentTest(true), { id: "consentGrant" }), button(c.testDeny, () => actions.consentTest(false), { id: "consentDeny" })),
+  el("p", { class: "small", text: c.testHelp })) });
+}
+
 export function consentView(model) {
   const c = m().consent;
   const full = consentReport(model, model.chosen);
@@ -140,13 +148,14 @@ export function consentView(model) {
   const routes = routesOf(model);
   const serverNames = new Set((routes?.blocks ?? []).flatMap((b) => b.cookies.map((ck) => ck.name)));
   const overline = [r.default || model.consent.length ? c.mode : null, model.cmp ? c.cmp(model.cmp) : null].filter(Boolean).join(" · ");
-  const hero = el("div", { class: "c-hero" }, overline ? el("div", { class: "small", text: overline }) : null, lead(model, r), flowLine(model, r));
+  const hero = el("div", { class: "c-hero" }, overline ? el("div", { class: "small", text: overline }) : null, lead(model, r), flowLine(model, r),
+    model.steps.some((s) => s.consentTest) ? el("p", { class: "small", id: "consentTested", text: c.tested }) : null);
   const cookies = r.cookiesBefore.length || r.cookiesAfter.length ? el("section", { class: "sec" },
     el("div", { class: "sec-h" }, upper(c.cookiesBefore), el("span", { class: "c", text: String(r.cookiesBefore.length) })),
     r.cookiesBefore.length ? cookieChips(r.cookiesBefore, true, serverNames) : el("div", { class: "cookies small", text: "—" }),
     el("div", { class: "sec-h", style: { borderTop: "1px solid var(--line)" } }, upper(c.cookiesAfter), el("span", { class: "c", text: String(r.cookiesAfter.length) })),
     r.cookiesAfter.length ? cookieChips(r.cookiesAfter, false, serverNames) : el("div", { class: "cookies small", text: "—" })) : null;
   const gloss = card(c.gloss, { key: "consent-gloss", openDefault: false, body: el("div", { class: "gloss" }, c.glossLines.map(([b, rest]) => el("p", {}, el("b", { text: b }), ` ${rest}`))) });
-  return el("div", { class: "consent-body", role: "region", "aria-label": m().tabs.consent }, hero, stateTable(model, r), respect(model, r), cookies, gloss);
+  return el("div", { class: "consent-body", role: "region", "aria-label": m().tabs.consent }, hero, state.live && r.default ? testCard() : null, stateTable(model, r), respect(model, r), cookies, gloss);
 }
 

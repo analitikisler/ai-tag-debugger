@@ -2,7 +2,7 @@
 // checkRun, the metrics and the HTML report work on a hand-made recording unchanged. Values are kept as captured,
 // the way --keep-bodies keeps them in the CLI: user data is marked (userData: { fields, plain }) but not replaced.
 // redactRun() replaces it on the way out: exports and anything sent to a model.
-import { cspCall, parseTrackingRequest, providerOf, vendorOf } from "../core/parsers.js";
+import { cspCall, isCollectionEndpoint, parseTrackingRequest, providerOf, vendorOf } from "../core/parsers.js";
 import { redactBody, redactParams, redactPush, redactUrl, siteOf } from "../core/redact.js";
 import { splitRun } from "../core/frames.js";
 import { callersOf, containerOf, isContainerId } from "../core/containers.js";
@@ -40,24 +40,26 @@ function frameOf(frameUrl, topUrl) {
   return { origin: o, party: siteOf(new URL(o).hostname) === siteOf(top.hostname) ? "site" : "third", parent: top.origin + top.pathname };
 }
 
-/** userData { fields, plain } for what redaction would replace in a hit, or null; the hit itself is left as it is. */
+const userDataFrom = (found) => (found.fields.length ? { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}) } : null);
+
+/** userData { fields, plain, empty } for what redaction would replace in a hit, or null; the hit itself is left as it is. */
 function userDataOfHit(hit, userFields, site) {
   const found = { fields: [], plain: [] };
   redactUrl(hit.url, found, site);
   redactParams(hit.params, found, site);
   redactParams(userFields, found, site);
-  return found.fields.length ? { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)] } : null;
+  return userDataFrom(found);
 }
 
 function userDataOfPush(value, site) {
   const found = redactPush(value, { fields: [], plain: [] }, site);
-  return found.fields.length ? { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)] } : null;
+  return userDataFrom(found);
 }
 
 /** The run's own words (the start step, the journey's goal and note) in a report language. */
 export const labelsFor = (lang) => {
   const m = messages(lang).extension;
-  return { start: m.stepStart, goal: m.runGoal, note: m.runNote };
+  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest };
 };
 
 /** Event kinds a recording stores; see extension/worker.js and extension/bridge.js. */
@@ -66,9 +68,10 @@ export const KINDS = ["step", "request", "status", "push", "load", "message", "c
 /**
  * The run for one recording.
  * @param {object[]} events the recording's events in the order they were stored ({ t, seq, kind, ... })
- * @param {{ site: string, startedAt?: number, providers?: string[] | null, labels?: { start: string, goal: string, note: string } }} info
+ * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: boolean, labels?: { start: string, goal: string, note: string, consentTest: string } }} info
  *   providers: the platforms to check (src/parsers.js PROVIDERS keys), or null for every one seen. labels: the
- *   start step's name and the journey's goal and note in the report's language (messages(lang).extension).
+ *   start step's name and the journey's goal and notes in the report's language (messages(lang).extension).
+ *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js).
  */
 export function buildRun(events, info) {
   const labels = { ...labelsFor("en"), ...info.labels };
@@ -110,7 +113,8 @@ export function buildRun(events, info) {
 
   const errors = new Map(); // requestId -> the browser's name for why it failed
   const software = new Map(); // requestId -> the server software a response named
-  for (const e of sorted) if (e.kind === "status") { statuses.set(e.requestId, e.status); if (e.software) software.set(e.requestId, e.software); if (e.error) errors.set(e.requestId, e.error); }
+  const local = new Set(); // requests test mode answered
+  for (const e of sorted) if (e.kind === "status") { statuses.set(e.requestId, e.status); if (e.local) local.add(e.requestId); if (e.software) software.set(e.requestId, e.software); if (e.error) errors.set(e.requestId, e.error); }
 
   for (const e of sorted) {
     if (e.kind === "step") {
@@ -124,7 +128,7 @@ export function buildRun(events, info) {
       if (e.url) topUrl = e.url;
       // Two navigations to the same address in a row (a reload as recording starts) stay one step.
       if (last && e.action !== "manual" && last.url === e.url && last.action === e.action && e.t - last.t < 2000) continue;
-      step(String(e.label ?? "").slice(0, 120) || `Step ${steps.length}`, { t: e.t, action: e.action ?? "manual", ...(e.url ? { url: e.url } : {}) });
+      step(String(e.label ?? "").slice(0, 120) || `Step ${steps.length}`, { t: e.t, action: e.action ?? "manual", ...(e.url ? { url: e.url } : {}), ...(e.consentTest ? { consentTest: e.consentTest } : {}) });
       continue;
     }
     // The cookie snapshot taken as recording starts belongs to the first page; anything else that comes before a
@@ -162,7 +166,7 @@ export function buildRun(events, info) {
       }
       const call = {
         step: current(), pageUrl: topUrl, t: e.t, method: e.method ?? "GET", url: e.url, type: e.type ?? "other",
-        vendor: vendorOf(e.url), provider: provider.key, ...body, blocked: false,
+        vendor: vendorOf(e.url), provider: provider.key, ...body, blocked: local.has(e.requestId),
         status: statuses.has(e.requestId) ? statuses.get(e.requestId) : null, ...(frame ? { frame } : {}),
         ...(errors.has(e.requestId) ? { error: errors.get(e.requestId) } : {}),
         ...(software.has(e.requestId) ? { serverSoftware: software.get(e.requestId) } : {}),
@@ -267,7 +271,7 @@ export function buildRun(events, info) {
     viewport: "desktop",
     goal: labels.goal,
     completed: true,
-    note: labels.note,
+    note: steps.some((s) => s.consentTest) ? `${labels.note} ${labels.consentTest}` : labels.note,
     ...splitRun({ hits, containerLoads, dataLayerLog }),
     steps,
     consentStep: null,
@@ -275,8 +279,9 @@ export function buildRun(events, info) {
     loginStep: null,
     cookieLog,
     cookieChanges,
-    // A hand recording lets every hit through to the site's real accounts; the report says so.
-    live: true,
+    // A hand recording lets every hit through to the site's real accounts, and the report says so. In test mode it does
+    // not, unless a hit got a real answer all the same (one from a service worker, which no tab rule covers).
+    live: !info.testMode || network.some((c) => !c.blocked && typeof c.status === "number" && isCollectionEndpoint(c.url)),
     containerLoads,
     containerScripts: [],
     // Unknown (left out) when the page was never read, so no check takes "none ran" from a recording that never looked.

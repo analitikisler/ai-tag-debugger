@@ -1,3 +1,5 @@
+import { sha256 } from "./sha256.js";
+
 // Ad platforms receive user data for matching (GA4 and Google Ads enhanced conversions,
 // Meta advanced matching, TikTok context.user), and sites push it to the dataLayer for
 // their tags. The audit stores and shows requests and pushes, so those values are replaced
@@ -90,10 +92,32 @@ const isContactValue = (v) => EMAIL.test(String(v).trim()) || PHONE.test(String(
 // city). It is still redacted, since it could be a visitor's, but it is not reported as user data sent in plain text.
 const PAGE_GEO = /^epn?\.(country|city|region|zip|postal_code|st|ct|zp)$/i;
 
-/** Collects what was redacted: { fields: keys, plain: keys whose value was not hashed }. */
+// What a tag sends when the field it reads is empty: these words, or the SHA-256 of one or of nothing. They are no
+// one's data and match no one. Google writes the digest in base64url, the others in hex.
+const NOTHING = ["undefined", "null", "none", "nan", "false", "[object object]"];
+const NOTHING_HASHED = new Set(["", ...NOTHING].map(sha256).flatMap((bytes) => [
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+]));
+
+/** The fields in a user data value that hold nothing: the key itself, or the parts of Google's "tv.1~em.<hash>~ph.<hash>". */
+function emptyFields(key, value) {
+  const v = String(value).trim();
+  if (NOTHING.includes(v.toLowerCase())) return [key];
+  return v.split("~").flatMap((part) => {
+    const [, name, digest] = /^(?:([a-z]{1,4}\d?)\.)?(.+)$/i.exec(part) ?? [];
+    if (!digest) return [];
+    const same = NOTHING_HASHED.has(/^[0-9a-f]{64}$/i.test(digest) ? digest.toLowerCase() : digest.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+    return same ? [name ?? key] : [];
+  });
+}
+
+/** Collects what was redacted: { fields: keys, plain: keys whose value was not hashed, empty: fields that held nothing }. */
 function note(found, key, value) {
   found.fields.push(key);
-  if (!looksHashed(value) && !PAGE_GEO.test(key) && (!ID_KEY.test(String(key)) || isContactValue(value))) found.plain.push(key);
+  const empty = emptyFields(key, value);
+  if (empty.length) (found.empty ??= []).push(...empty);
+  if (!NOTHING.includes(String(value).trim().toLowerCase()) && !looksHashed(value) && !PAGE_GEO.test(key) && (!ID_KEY.test(String(key)) || isContactValue(value))) found.plain.push(key);
   return marker(value);
 }
 

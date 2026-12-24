@@ -845,7 +845,7 @@ export class AuditSession {
     const params = redactParams(hit.params, found, site);
     redactParams(userFields, found, site); // fields from the POST body that the hit doesn't keep
     if (!found.fields.length) return hit;
-    const userData = { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)] };
+    const userData = { fields: [...new Set(found.fields)], plain: [...new Set(found.plain)], ...(found.empty?.length ? { empty: [...new Set(found.empty)] } : {}) };
     return this.opts.keepBodies ? { ...hit, userData } : { ...hit, url, params, userData };
   }
 

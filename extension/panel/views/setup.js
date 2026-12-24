@@ -126,7 +126,9 @@ export function setupView() {
     el("div", { class: "note" }, icon("info"), el("span", { text: t.note })));
   const options = el("section", { class: "setup-sec" },
     option("optReload", t.reload, t.reloadHelp, s.reload, (v) => actions.setOption("reload", v)),
-    option("optClear", t.clear, t.clearHelp, s.clear, (v) => actions.setOption("clear", v)));
+    option("optClear", t.clear, t.clearHelp, s.clear, (v) => actions.setOption("clear", v)),
+    option("optTest", t.test, t.testHelp, s.test, (v) => actions.setOption("test", v)),
+    s.startFailed ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: t.testFailed })) : null);
   const start = el("button", { id: "record", class: "btn rec lg block", type: "button", disabled: !s.platforms.length, onclick: () => actions.start() },
     el("span", { class: "dotw" }), t.start, el("span", { class: "kbd", text: "Alt R" }));
   return el("div", { class: "setup" }, denied, platforms, planSection(), containerSection(), serverSection(), options,

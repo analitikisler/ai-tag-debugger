@@ -6,7 +6,7 @@ export const state = {
   lang: "en", theme: "system", mask: false, onboarded: true, tour: null, // tour: the onboarding screen shown (0–2) or null
   tab: null, live: null, rec: null, recording: null, events: [], current: null, // current: the site's latest recording id
   view: "events", leftSite: null, tabClosed: false,
-  setup: { host: null, platforms: [], detected: [], granted: false, plan: null, planError: null, gtm: null, gtmError: null, reload: true, clear: false, denied: false },
+  setup: { host: null, platforms: [], detected: [], granted: false, plan: null, planError: null, gtm: null, gtmError: null, reload: true, clear: false, test: false, startFailed: false, denied: false },
   filter: { search: "", on: null, extra: new Set(), sentTo: "any" }, // on: platforms pressed (null = the selected ones)
   open: new Set(), openSteps: new Set(), closedSteps: new Set(), openItems: new Set(), compare: new Set(), openSecs: new Set(),
   detailView: "readable", groupsOpen: {}, paramFilter: "",

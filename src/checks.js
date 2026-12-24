@@ -888,6 +888,14 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     }
   }
 
+  // User data that holds nothing: the tag is set up, but the field it reads is empty, so the hit matches no one.
+  const emptySeen = new Set();
+  for (const hit of legalHits) {
+    if (!hit.userData?.empty?.length || emptySeen.has(legalKey(hit))) continue;
+    emptySeen.add(legalKey(hit));
+    findings.push({ ...base, severity: "warning", check: "user_data_empty", platform: hit.platform, event: hit.name, step: stepLabel(hit.step), detail: fromWidget(hit, d.userDataEmpty(hit.platform, hit.name, hit.userData.empty)) });
+  }
+
   // Unhashed user data in the dataLayer. Valid for GTM enhanced conversions (Google hashes it
   // before sending), but every other tag on the page can read it too.
   const plainPush = run.dataLayerLog.find((e) => e.userData?.plain?.length);

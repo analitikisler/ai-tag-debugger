@@ -18,7 +18,7 @@ const recording = await getRecording(params.get("rec") ?? "");
 if (!recording) {
   status.textContent = m.reportMissing;
 } else {
-  const run = buildRun(await getEvents(recording.id), { site: recording.site, startedAt: recording.startedAt, labels: labelsFor(lang) });
+  const run = buildRun(await getEvents(recording.id), { site: recording.site, startedAt: recording.startedAt, providers: recording.providers ?? null, testMode: recording.testMode, labels: labelsFor(lang) });
   const html = reportHtml(run, { plan: recording.plan?.plan ?? null, gtm: recording.gtm?.container ?? null, lang, site: recording.site, generatedAt: new Date(recording.stoppedAt ?? Date.now()) });
   document.title = `${recording.host} · ${m.name}`;
   const show = () => {

@@ -302,6 +302,60 @@ try {
   assert.ok(lost.some((x) => /^broken:hit_csp_blocked: .*Meta.*img-src.*www\.facebook\.com/.test(x)), `the site's policy is named (${lost.join(" | ")})`);
   assert.ok(lost.some((x) => /^info:hit_blocked: .*\(Microsoft Ads\)/.test(x)), `the ad blocker is named (${lost.join(" | ")})`);
 
+  // Test mode: the page's beacons and pixels are recorded, and none of them leaves the browser. The consent buttons
+  // reach the Google tag, and a finding copies as text.
+  const testTab = await context.newPage();
+  await testTab.goto(`${base}/sst.html`);
+  const testTabId = await worker.evaluate(async (url) => (await globalThis.chrome.tabs.query({ url: `${url}/sst.html` }))[0].id, base);
+  const testPanel = await context.newPage();
+  testPanel.on("pageerror", (e) => errors.push(e.message));
+  await testPanel.goto(`chrome-extension://${id}/panel/panel.html?tab=${testTabId}`);
+  await testPanel.click("#startOver");
+  await testPanel.click("#resetGo");
+  await testPanel.click("label[for=optTest]");
+  await testTab.waitForTimeout(500);
+  const sentBefore = traces.length;
+  await testPanel.click("#record");
+  await testPanel.waitForSelector("#testBanner");
+  await testTab.waitForLoadState("load");
+  await testTab.evaluate(() => {
+    navigator.sendBeacon("/g/collect?v=2&tid=G-SST1&cid=9.9&en=beacon_event", "x=1");
+    new Image().src = "/g/collect?v=2&tid=G-SST1&cid=9.9&en=image_event";
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    window.dataLayer ??= [];
+    window.gtag("consent", "default", { ad_storage: "denied", analytics_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" });
+  });
+  await testPanel.click('[data-tab="consent"]');
+  await testPanel.click("#consentGrant");
+  await testPanel.waitForSelector("#consentTested");
+  await testTab.waitForTimeout(500);
+  await testPanel.click("#stop");
+  await testPanel.waitForSelector("#verdict:not(:empty)");
+  const tested = await testPanel.evaluate(async () => {
+    const { listRecordings, getEvents } = await import("../lib/store.js");
+    const { buildRun } = await import("../lib/run.js");
+    const { analyze } = await import("../lib/analyze.js");
+    const [rec] = await listRecordings();
+    const run = buildRun(await getEvents(rec.id), { site: rec.site, startedAt: rec.startedAt, testMode: rec.testMode });
+    return { live: run.live, hits: run.hits.map((h) => h.name), status: run.network.map((c) => [c.blocked, c.status]), pushes: JSON.stringify(run.dataLayerLog.map((p) => p.value)), checks: analyze(run).findings.map((f) => f.check), rules: (await globalThis.chrome.declarativeNetRequest.getSessionRules()).length };
+  });
+  assert.equal(traces.length, sentBefore, "no hit reached the server in test mode");
+  for (const name of ["page_view", "beacon_event", "image_event"]) assert.equal(tested.hits.filter((h) => h === name).length, 1, `${name} is recorded once (${tested.hits})`);
+  assert.equal(tested.live, false);
+  assert.ok(tested.status.every(([blocked, status]) => blocked && status === 204), JSON.stringify(tested.status));
+  assert.match(tested.pushes, /"update",\{"ad_storage":"granted"/);
+  assert.ok(!tested.checks.some((c) => /^hit_/.test(c)), String(tested.checks));
+  assert.equal(tested.rules, 0, "the rules go when the recording stops");
+  await testPanel.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+  await testPanel.locator(".ticket").first().click();
+  assert.match(await testPanel.evaluate(() => window.copied), /^## .+\n[\s\S]*\*\*Severity:\*\*/);
+  await testTab.evaluate(() => fetch("/g/collect?v=2&tid=G-SST1&cid=9.9&en=after_stop"));
+  assert.equal(traces.length, sentBefore + 1, "hits are sent again after Stop");
+  // The choice is remembered; the recordings below need their hits to arrive.
+  await testPanel.evaluate(() => globalThis.chrome.storage.local.set({ setupOptions: {} }));
+  await testPanel.close();
+  await testTab.close();
+
   // The ai tagging server: connected for the site in the panel, its trace of the page's hit lands under that hit.
   const sstTab = await context.newPage();
   await sstTab.goto(`${base}/sst.html`);
@@ -336,7 +390,7 @@ try {
   await sstPanel.click("#srvSave");
   await sstPanel.waitForSelector(`text=Connected to ${base}`);
   await sstPanel.keyboard.press("Escape");
-  await sstPanel.click("#srvClose").catch(() => {});
+  await sstPanel.click("#srvClose", { timeout: 500 }).catch(() => {});
   await sstPanel.click("#startOver");
   await sstPanel.click("#resetGo");
   await sstPanel.click("#record");

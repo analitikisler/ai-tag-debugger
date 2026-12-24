@@ -51,6 +51,7 @@ If you tick "Clear this site's cookies first" when you start, or choose to clear
 | `scripting` | To read the dataLayer, the consent state and the containers in the recorded page. |
 | `cookies` | To list the recorded site's cookies by name, to check consent; and to set and remove the server-side GTM preview cookies. |
 | `browsingData` | To clear a site's cookies and storage, only when you ask. |
+| `declarativeNetRequestWithHostAccess` | To answer the recorded tab's tracking requests in your browser instead of sending them, only when you tick "Keep test hits out of the real accounts", and only until you stop. |
 | `tabs` | To find the recorded tab, and a Tag Manager preview tab you open, so the panel can offer to connect it. |
 | `sidePanel` | To show the extension in Chrome's side panel. |
 | `storage`, `unlimitedStorage` | To keep recordings and settings in your browser. |

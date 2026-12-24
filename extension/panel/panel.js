@@ -142,6 +142,7 @@ async function enterHost(host) {
   state.setup.planError = null;
   state.setup.reload = setupOptions.reload ?? true;
   state.setup.clear = setupOptions.clear ?? false;
+  state.setup.test = setupOptions.test ?? false;
   state.setup.denied = false;
   await loadServer(host);
   state.setup.detected = [];
@@ -266,6 +267,7 @@ function renderBanner() {
     parts.push(el("div", { class: "banner" }, icon("info"), el("span", { class: "grow", text: m().history.viewingBanner(when(state.recording.startedAt)) }),
       button(m().history.back, () => actions.backToLatest(), { cls: "linkbtn" })));
   }
+  if (state.live && state.recording?.testMode) parts.push(el("div", { class: "banner", id: "testBanner" }, icon("info"), el("span", { class: "grow", text: m().setup.testBanner })));
   if (state.leftSite) parts.push(el("div", { class: "banner warn" }, icon("warn"), el("span", { class: "grow", text: m().errors.leftSite(state.leftSite) })));
   $("banner").replaceChildren(...parts);
 }
@@ -447,7 +449,7 @@ function runAnalysis() {
   setTimeout(() => {
     if (state.analysis?.key !== key) return;
     try {
-      const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, labels: labelsFor(state.lang) });
+      const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, labels: labelsFor(state.lang) });
       const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, gtm: r.gtm?.container ?? null, lang: state.lang }) };
       state.analysis = { key, result };
       state.analysisError = false;
@@ -540,7 +542,7 @@ Object.assign(actions, {
   selectDetected() { state.setup.platforms = OFFERED.filter((k) => state.setup.platforms.includes(k) || state.setup.detected.includes(k)); render(); },
   async setOption(name, value) {
     state.setup[name] = value;
-    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear } });
+    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear, test: state.setup.test } });
     render();
   },
   async loadPlanFile(file) {
@@ -576,8 +578,9 @@ Object.assign(actions, {
     platforms[host] = state.setup.platforms;
     await save({ platforms });
     state.setup.remembered = true;
-    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear });
-    if (!rec) return;
+    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear, testMode: state.setup.test });
+    state.setup.startFailed = !rec && state.setup.test;
+    if (!rec) return render();
     state.viewing = null;
     state.historyOnly = false;
     await setCurrent(host, rec);
@@ -585,6 +588,7 @@ Object.assign(actions, {
     state.view = "events";
     await refresh();
   },
+  async consentTest(granted) { if (state.live) await send({ type: "consentTest", tabId: state.tab.id, granted }); },
   async stop() {
     if (!state.live) return;
     state.stopping = true;
@@ -719,7 +723,7 @@ Object.assign(actions, {
     try {
       // Both are checked against the open recording's platforms and plan, so a change in setup is not read as one on the site.
       const check = (r, list) => {
-        const run = buildRun(list, { site: r.site, startedAt: r.startedAt, providers: open.providers ?? null, labels: labelsFor(state.lang) });
+        const run = buildRun(list, { site: r.site, startedAt: r.startedAt, providers: open.providers ?? null, testMode: r.testMode, labels: labelsFor(state.lang) });
         return { run, ...analyze(run, { plan: open.plan?.plan ?? null, lang: state.lang }) };
       };
       const [mine, theirs] = [check(open, events), check(other, await getEvents(other.id))];
@@ -759,7 +763,7 @@ Object.assign(actions, {
     const r = id === state.rec ? state.recording : await getRecording(id);
     if (!r) return;
     const events = id === state.rec ? state.events : await getEvents(id);
-    const run = buildRun(events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, labels: labelsFor(state.lang) });
+    const run = buildRun(events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, labels: labelsFor(state.lang) });
     download(`aitd-${id.replace(/[^\w.-]+/g, "_")}-capture.json`, captureJson(run, { plan: r.plan?.plan ?? null, lang: state.lang, site: r.site, extensionVersion: chrome.runtime.getManifest().version }), "application/json");
   },
   openWindow() {

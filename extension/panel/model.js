@@ -168,6 +168,7 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
       if (cur && e.action !== "manual" && cur.url === e.url && cur.action === e.action && e.t - cur.t < 2000) continue;
       if (cur && cur.action === "start" && !cur.entries.length && !cur.pushes.length) steps.pop();
       open(e, e.label, e.action ?? "manual");
+      if (e.consentTest) cur.consentTest = e.consentTest;
       if (cur.action === "manual" && steps.length > 1) cur.url = steps[steps.length - 2].url;
       continue;
     }
