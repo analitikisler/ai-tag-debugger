@@ -42,6 +42,7 @@ function lead(model, r) {
 
 function leadText(model, r) {
   const c = m().consent;
+  if (!r.default && state.recording?.imported) return el("p", { class: "lead" }, el("span", { class: "muted", text: c.notInHar }));
   if (!r.default) return el("p", { class: "lead" }, el("span", { class: "muted", text: c.none }));
   const s = r.default.summary;
   const first = r.updates[0];

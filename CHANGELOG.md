@@ -24,6 +24,7 @@ Fixes from a full review of the project. Three changes can alter results you alr
 - New platform name: Insider. Its requests are shown, but not read as events, since their format is not published.
 - New checks `tcf_mismatch` and `tcf_vendor_refused` (risks), in the CLI and the extension: on a banner with IAB TCF, Google hits that claim ad storage the visitor refused, and hits to an ad platform the visitor refused by name. A site that passed before can get new findings. The Consent section and tab show what the visitor allowed.
 - Chrome extension: block the platforms you did not select, browse with Global Privacy Control on (new check `gpc_ad_hits`, info), and export the tracking requests as a HAR file.
+- Chrome extension: open a HAR file from another browser, a phone or a colleague and check it like a recording; show GA4 hits in DebugView without changing the site; and export the timeline as CSV.
 - Fixed: a finding about a Google Ads conversion said no tag in the container export sends it. Conversion tags are now matched by their label, and a trigger that lists several events (`^(add_to_cart|purchase)$`) counts for each of them.
 - Fixed: the extension listed the planned events a recording did not reach without their names.
 - Fixed: the extension's full report checked every platform on the page, not only the ones chosen in setup.

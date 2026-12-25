@@ -2,15 +2,16 @@
 // stopped, or an older recording opened from History), the header, the tabs, the keyboard, and what Start, Stop and
 // Start over do. The tabs themselves are in views/; every string comes from core/i18n.js (src/i18n.js).
 import { LANGUAGES } from "../core/i18n.js";
-import { buildRun, labelsFor } from "../lib/run.js";
+import { buildRun, labelsFor, redactRun } from "../lib/run.js";
 import { analyze, captureJson, compareRecordings, readContainer, readLiveContainer, containerOf, readPlan, reportHtml } from "../lib/analyze.js";
-import { deleteRecording, getEvents, getRecording, listRecordings, putRecording } from "../lib/store.js";
+import { addEvents, deleteRecording, getEvents, getRecording, listRecordings, putRecording } from "../lib/store.js";
 import { canonicalEvent, stoppedInBrowser } from "../core/checks.js";
 import { containerOf as loadedContainer } from "../core/containers.js";
 import { siteOf } from "../core/redact.js";
 import { buildModel, OFFERED } from "./model.js";
 import { containerScriptsInPage, platformsInPage } from "./detect.js";
-import { harJson } from "../lib/har.js";
+import { renderCsv } from "../core/csv.js";
+import { harJson, readHar } from "../lib/har.js";
 import { state, m, setRender, actions, load, save } from "./state.js";
 import { $, el, icon, button, clock, hostOf, isWeb, send, download, when, favicon, announceNew, closeTip, toast, coachMark } from "./ui.js";
 import { onboardingView, SITES } from "./views/onboarding.js";
@@ -150,6 +151,7 @@ async function enterHost(host) {
   state.setup.testGa4 = setupOptions.testGa4 ?? false;
   state.setup.block = setupOptions.block ?? false;
   state.setup.gpc = setupOptions.gpc ?? false;
+  state.setup.debug = setupOptions.debug ?? false;
   state.setup.denied = false;
   await loadServer(host);
   state.setup.detected = [];
@@ -296,6 +298,7 @@ function renderBanner() {
     parts.push(el("div", { class: "banner" }, icon("info"), el("span", { class: "grow", text: m().history.viewingBanner(when(state.recording.startedAt)) }),
       button(m().history.back, () => actions.backToLatest(), { cls: "linkbtn" })));
   }
+  if (state.recording?.imported) parts.push(el("div", { class: "banner", id: "importBanner" }, icon("info"), el("span", { class: "grow", text: m().history.imported(state.recording.imported) })));
   if (state.live && state.recording?.blocked?.length) parts.push(el("div", { class: "banner", id: "blockBanner" }, icon("info"), el("span", { class: "grow", text: m().setup.blockBanner })));
   if (state.live && state.recording?.testMode) parts.push(el("div", { class: "banner", id: "testBanner" }, icon("info"), el("span", { class: "grow", text: state.recording.testMode === "ads" ? m().setup.testBannerGa4 : m().setup.testBanner })));
   if (state.leftSite) parts.push(el("div", { class: "banner warn" }, icon("warn"), el("span", { class: "grow", text: m().errors.leftSite(state.leftSite) })));
@@ -479,7 +482,7 @@ function runAnalysis() {
   setTimeout(() => {
     if (state.analysis?.key !== key) return;
     try {
-      const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, blocked: r.blocked, labels: labelsFor(state.lang) });
+      const run = buildRun(state.events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, blocked: r.blocked, imported: r.imported, labels: labelsFor(state.lang) });
       const result = { run, ...analyze(run, { plan: r.plan?.plan ?? null, gtm: containerOf(r.gtm, state.lang), lang: state.lang }) };
       state.analysis = { key, result };
       state.analysisError = false;
@@ -572,7 +575,7 @@ Object.assign(actions, {
   selectDetected() { state.setup.platforms = OFFERED.filter((k) => state.setup.platforms.includes(k) || state.setup.detected.includes(k)); render(); },
   async setOption(name, value) {
     state.setup[name] = value;
-    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear, test: state.setup.test, testGa4: state.setup.testGa4, block: state.setup.block, gpc: state.setup.gpc } });
+    await save({ setupOptions: { reload: state.setup.reload, clear: state.setup.clear, test: state.setup.test, testGa4: state.setup.testGa4, block: state.setup.block, gpc: state.setup.gpc, debug: state.setup.debug } });
     render();
   },
   async loadPlanFile(file) {
@@ -620,8 +623,8 @@ Object.assign(actions, {
     platforms[host] = state.setup.platforms;
     await save({ platforms });
     state.setup.remembered = true;
-    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear, testMode: state.setup.test ? (state.setup.testGa4 ? "ads" : "all") : null, block: state.setup.block ? OFFERED.filter((k) => !state.setup.platforms.includes(k)) : [], gpc: state.setup.gpc });
-    state.setup.startFailed = !rec && (state.setup.test || state.setup.block || state.setup.gpc);
+    const { rec } = await send({ type: "start", tabId: tab.id, url: tab.url, providers: state.setup.platforms, reload: state.setup.reload, clearCookies: state.setup.clear, testMode: state.setup.test ? (state.setup.testGa4 ? "ads" : "all") : null, block: state.setup.block ? OFFERED.filter((k) => !state.setup.platforms.includes(k)) : [], gpc: state.setup.gpc, debug: state.setup.debug });
+    state.setup.startFailed = !rec && (state.setup.test || state.setup.block || state.setup.gpc || state.setup.debug);
     if (!rec) return render();
     state.viewing = null;
     state.historyOnly = false;
@@ -785,7 +788,7 @@ Object.assign(actions, {
     try {
       // Both are checked against the open recording's platforms and plan, so a change in setup is not read as one on the site.
       const check = (r, list) => {
-        const run = buildRun(list, { site: r.site, startedAt: r.startedAt, providers: open.providers ?? null, testMode: r.testMode, blocked: r.blocked, labels: labelsFor(state.lang) });
+        const run = buildRun(list, { site: r.site, startedAt: r.startedAt, providers: open.providers ?? null, testMode: r.testMode, blocked: r.blocked, imported: r.imported, labels: labelsFor(state.lang) });
         return { run, ...analyze(run, { plan: open.plan?.plan ?? null, lang: state.lang }) };
       };
       const [mine, theirs] = [check(open, events), check(other, await getEvents(other.id))];
@@ -825,8 +828,29 @@ Object.assign(actions, {
     const r = id === state.rec ? state.recording : await getRecording(id);
     if (!r) return;
     const events = id === state.rec ? state.events : await getEvents(id);
-    const run = buildRun(events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, blocked: r.blocked, labels: labelsFor(state.lang) });
+    const run = buildRun(events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, blocked: r.blocked, imported: r.imported, labels: labelsFor(state.lang) });
     download(`aitd-${id.replace(/[^\w.-]+/g, "_")}-capture.json`, captureJson(run, { plan: r.plan?.plan ?? null, lang: state.lang, site: r.site, extensionVersion: chrome.runtime.getManifest().version }), "application/json");
+  },
+  exportCsv() {
+    const a = state.analysis?.result;
+    if (a) download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-timeline.csv`, renderCsv({ findings: a.findings, runs: [redactRun(a.run)] }), "text/csv");
+  },
+  /** A HAR file becomes a recording of its site, dated when it was captured, and opens. */
+  async importHar(file) {
+    const { error, site, startedAt, endedAt, events } = readHar(await file.text(), { opened: m().stepOpened });
+    state.history.error = error ?? null;
+    if (error) return render();
+    const host = hostOf(site);
+    const d = new Date(startedAt);
+    const pad = (n) => String(n).padStart(2, "0");
+    const id = `${host}/${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-har`;
+    const { plans = {}, containers = {} } = await load(["plans", "containers"]);
+    // The same file again replaces its first import.
+    await deleteRecording(id);
+    await putRecording({ id, host, site, startedAt, stoppedAt: endedAt, lang: state.lang, plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: null, imported: file.name.slice(0, 120) });
+    await addEvents(id, events);
+    state.history.list = await listRecordings();
+    await actions.openRecording(id);
   },
   exportHar() {
     const a = state.analysis?.result;

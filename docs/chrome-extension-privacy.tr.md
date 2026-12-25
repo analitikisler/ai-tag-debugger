@@ -27,6 +27,8 @@ Tarayıcının kendi depolama alanında (IndexedDB ve `chrome.storage`), bilgisa
 - Ayarlar: dil, tema, her site için test edilen platformlar ve yüklenen ölçüm planı ile Tag Manager container'ı. Container her kayıtla birlikte de saklanır; dışa aktarılan `capture.json` içinde yer almaz, `report.html` ise bulgularda etiketlerinin adını yazar.
 - Bağlanmayı seçtiğiniz sunucu container'ı (aşağıda): adresi ve yönetici anahtarı ya da önizleme bağlantısı.
 
+Bir HAR dosyası açılırsa eklenti onu tarayıcıda okur ve yalnızca sayfa adreslerini ve izleme isteklerini saklar; çerezleri, başlıkları ve yanıtları saklamaz.
+
 Hiçbir şey Google hesabıyla eşitlenmez. Bir kaydı kaldırmak (Baştan başla ya da Geçmiş) veya eklentiyi kaldırmak onu siler.
 
 ## Tarayıcıdan ne çıkar
@@ -35,8 +37,8 @@ Bize ya da başka birine hiçbir şey gönderilmez. İstisnalar, her biri sizin 
 
 - **Bağladığınız bir sunucu container'ı.** Bir ai tagging server bağlanırsa eklenti, girilen yönetici anahtarıyla o sunucunun kayıt listesini okur ve yalnızca sekmenin gönderdiği isteklerin kayıtlarını saklar. Google'ın sunucu tarafı GTM'i bağlanırsa, girilen ya da Tag Manager'ın açtığı önizleme bağlantısıyla o container'ın önizlemesini açar; bu, o sunucunun alan adına kısa ömürlü üç önizleme çerezi (`gtm_auth`, `gtm_debug`, `gtm_preview`) yazar. Bu çerezler kayıt durunca silinir. Anahtar ve bağlantı yalnızca o sunucuya gönderilir.
 - **Okunması istenen yayındaki container.** "GTM-… container'ını siteden oku" düğmesine basılırsa eklenti, sayfanın kendi yüklediği Tag Manager betiğini aynı adresten (Google'ın ya da sitenin kendi adresi) çerezsiz indirir ve o sitenin her kaydı başladığında yeniden indirir. Betik metin olarak okunur, asla çalıştırılmaz. Bunu durdurmak için container kurulumdan kaldırılabilir.
-- **Dışa aktarımlar.** "report.html", "capture.json" ve HAR dosyası, bilgisayara indirilen dosyalardır. İçlerindeki e-posta adresleri, telefon numaraları ve kullanıcı kimlikleri maskelenir.
-- **Sitenin kendi izlemesi.** Site gezilirken sitenin gönderdiği izleme istekleri, her ziyarette olduğu gibi sitenin analitik ve reklam hesaplarına ulaşır. Aşağıdaki seçeneklerden biri işaretlenmedikçe eklenti bunları göndermez ya da değiştirmez. "Test isteklerini gerçek hesaplara gönderme" işaretlenirse kayıt durana kadar bunları tarayıcıda yanıtlar; istekler gönderilmez. "Seçilmeyen platformları engelle" işaretlenirse o platformların isteklerini bu sekmede durdurur. "Global Privacy Control açık gez" işaretlenirse sekmenin isteklerine `Sec-GPC` başlığını ekler ve sitenin sayfalarında aynı anlamdaki özelliği ayarlar; böylece siteye ve sitenin istek gönderdiği herkese, ziyaretçinin verisinin satılmasını ve paylaşılmasını istemediği bildirilir.
+- **Dışa aktarımlar.** "report.html", "capture.json", "timeline.csv" ve HAR dosyası, bilgisayara indirilen dosyalardır. İçlerindeki e-posta adresleri, telefon numaraları ve kullanıcı kimlikleri maskelenir.
+- **Sitenin kendi izlemesi.** Site gezilirken sitenin gönderdiği izleme istekleri, her ziyarette olduğu gibi sitenin analitik ve reklam hesaplarına ulaşır. Aşağıdaki seçeneklerden biri işaretlenmedikçe eklenti bunları göndermez ya da değiştirmez. "Test isteklerini gerçek hesaplara gönderme" işaretlenirse kayıt durana kadar bunları tarayıcıda yanıtlar; istekler gönderilmez. "GA4 isteklerini DebugView'da göster" işaretlenirse sekmenin Google Analytics'e gönderdiği isteklere iki hata ayıklama işareti (`_dbg` ve `ep.debug_mode`) ekler. "Seçilmeyen platformları engelle" işaretlenirse o platformların isteklerini bu sekmede durdurur. "Global Privacy Control açık gez" işaretlenirse sekmenin isteklerine `Sec-GPC` başlığını ekler ve sitenin sayfalarında aynı anlamdaki özelliği ayarlar; böylece siteye ve sitenin istek gönderdiği herkese, ziyaretçinin verisinin satılmasını ve paylaşılmasını istemediği bildirilir.
 
 ## Bir sitenin verilerini temizlemek
 
@@ -52,7 +54,7 @@ Kayda başlarken "Önce bu sitenin çerezlerini temizle" işaretlenirse ya da ba
 | `scripting` | Kaydedilen sayfadaki dataLayer'ı, onay durumunu (IAB banner'ında izin verilen amaçlar ve reklam sağlayıcıları dahil, onay dizesi hariç) ve container'ları okumak, işaretlendiğinde Global Privacy Control özelliğini ayarlamak için. |
 | `cookies` | Onayı kontrol etmek üzere kaydedilen sitenin çerezlerini adlarıyla listelemek; sunucu tarafı GTM önizleme çerezlerini yazıp silmek için. |
 | `browsingData` | Bir sitenin çerezlerini ve depolamasını, yalnızca istendiğinde temizlemek için. |
-| `declarativeNetRequestWithHostAccess` | Yalnızca kayıt durana kadar ve yalnızca ilgili seçenek işaretlendiğinde: kaydedilen sekmenin izleme isteklerini göndermek yerine tarayıcıda yanıtlamak, seçilmeyen platformları engellemek ya da Global Privacy Control başlığını eklemek için. |
+| `declarativeNetRequestWithHostAccess` | Yalnızca kayıt durana kadar ve yalnızca ilgili seçenek işaretlendiğinde: kaydedilen sekmenin izleme isteklerini göndermek yerine tarayıcıda yanıtlamak, GA4 isteklerini DebugView için işaretlemek, seçilmeyen platformları engellemek ya da Global Privacy Control başlığını eklemek için. |
 | `tabs` | Kaydedilen sekmeyi ve açılan bir Tag Manager önizleme sekmesini bulup panelde bağlanmayı önermek için. |
 | `sidePanel` | Eklentiyi Chrome'un yan panelinde göstermek için. |
 | `storage`, `unlimitedStorage` | Kayıtları ve ayarları tarayıcıda saklamak için. |

@@ -6,6 +6,18 @@ import { badge } from "./common.js";
 
 const tone = (r) => (r.summary?.status === "pass" ? "ok" : r.summary?.status === "fail" ? "broken" : "warning");
 
+function importHar() {
+  const h = m().history;
+  const input = el("input", { id: "harFile", type: "file", accept: ".har,application/json", hidden: true, onchange: (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) actions.importHar(file);
+  } });
+  return el("div", { class: "importhar" }, input, button(h.importHar, () => input.click(), { cls: "btn", ico: "file" }),
+    el("p", { class: "small", text: h.importHelp }),
+    state.history.error ? el("div", { class: "note danger", role: "alert" }, h[state.history.error]) : null);
+}
+
 export function historyView() {
   const h = m().history;
   const host = state.setup.host ?? hostOf(state.tab?.url);
@@ -38,5 +50,6 @@ export function historyView() {
   return el("div", { role: "region", "aria-label": m().tabs.history }, head,
     state.history.full ? el("div", { class: "note", style: { margin: "10px 16px 0", background: "var(--warning-tint)" }, text: h.storageFull }) : null,
     rows.length ? el("div", { role: "list" }, rows) : el("div", { class: "empty-list", text: h.none }),
-    el("p", { class: "small", style: { padding: "14px 16px" }, text: h.note }));
+    el("p", { class: "small", style: { padding: "14px 16px" }, text: h.note }),
+    state.live ? null : importHar());
 }

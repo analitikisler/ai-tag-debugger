@@ -12,7 +12,8 @@ import { tcfInPage } from "./core/tcf.js";
 import { bodyText } from "./lib/body.js";
 import { addEvents, deleteRecording, prune, putRecording, getRecording } from "./lib/store.js";
 import { POLL_LIMIT, isTraceList, matchTrace, mayMatch, serverOrigin, slimTrace } from "./lib/server.js";
-import { blockRules, gpcRule, isLocalAnswer, rulesFor } from "./lib/testmode.js";
+import { NOT_FAILED } from "./lib/failures.js";
+import { blockRules, debugRule, gpcRule, isDebugRewrite, isLocalAnswer, rulesFor } from "./lib/testmode.js";
 import { addMessages, freshen, parseMemo, previewLink, previewQuery, sessionOf, traceOf } from "./lib/sgtm.js";
 
 
@@ -139,6 +140,7 @@ const pathOf = (url) => {
 // ---------- network ----------
 
 const recorded = new Set(); // request ids recorded, so their status is too
+const rewritten = new Set(); // request ids of hits debugRule sent on with its marks, which Chrome reports a second time
 
 // ---------- the page being left ----------
 //
@@ -196,6 +198,8 @@ async function fromLeavingPage(tabId, url) {
 
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
+    // The hit was recorded as the site sent it, before the marks went on.
+    if (rewritten.delete(details.requestId)) return;
     // Returning nothing keeps the request untouched; the work happens after.
     (async () => {
       const a = await recordingFor(details.tabId);
@@ -239,11 +243,10 @@ const onDone = (details, status, { software = null, error = null, local = false 
 };
 chrome.webRequest.onCompleted.addListener((d) => onDone(d, d.statusCode, { software: softwareOf(d.responseHeaders) }), { urls: ["http://*/*", "https://*/*"] }, ["responseHeaders"]);
 // Test mode's own answer. Chrome then reports the redirected request as aborted, which must not replace this.
-chrome.webRequest.onBeforeRedirect.addListener((d) => { if (isLocalAnswer(d.redirectUrl)) onDone(d, 204, { local: true }); }, { urls: ["http://*/*", "https://*/*"] });
-// A request the browser cancelled (a goodbye hit as the page is left, a page that navigated away) is "aborted": it may
-// well have been sent, and it says nothing about the site's setup, so it is no failure. Neither is an answer the
-// browser kept from the page (opaque response or cross-origin rules): the platform had the request by then.
-const NOT_FAILED = /^net::ERR_(ABORTED|BLOCKED_BY_ORB|BLOCKED_BY_RESPONSE.*)$/;
+chrome.webRequest.onBeforeRedirect.addListener((d) => {
+  if (isLocalAnswer(d.redirectUrl)) onDone(d, 204, { local: true });
+  else if (isDebugRewrite(d.url, d.redirectUrl)) rewritten.add(d.requestId);
+}, { urls: ["http://*/*", "https://*/*"] });
 // Any other error keeps its name: it tells an ad blocker (ERR_BLOCKED_BY_CLIENT) from a network failure.
 chrome.webRequest.onErrorOccurred.addListener((d) => (NOT_FAILED.test(d.error) ? onDone(d, "aborted") : onDone(d, "failed", { error: d.error })), { urls: ["http://*/*", "https://*/*"] });
 
@@ -543,14 +546,15 @@ async function connectServer(rec, host) {
 /**
  * What happens to the tab's requests from now on, in place of what was set before; nothing by default.
  * testMode: tracking requests are answered here ("all", or "ads" for all but GA4's own). block: platforms stopped
- * altogether. gpc: every request says Global Privacy Control is on.
+ * altogether. debug: GA4's hits are marked for DebugView. gpc: every request says Global Privacy Control is on.
  */
-async function setRules(tabId, { testMode = null, block = [], gpc = false } = {}) {
+async function setRules(tabId, { testMode = null, block = [], debug = false, gpc = false } = {}) {
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const removeRuleIds = rules.filter((r) => r.condition.tabIds?.includes(tabId)).map((r) => r.id);
   const first = Math.max(0, ...rules.map((r) => r.id)) + 1;
   const addRules = testMode ? rulesFor(tabId, first, { ga4: testMode === "ads" }) : [];
   addRules.push(...blockRules(tabId, first + addRules.length, block));
+  if (debug && testMode !== "all" && !block.includes("ga4")) addRules.push(debugRule(tabId, first + addRules.length));
   if (gpc) addRules.push(gpcRule(tabId, first + addRules.length));
   if (removeRuleIds.length || addRules.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
 }
@@ -570,12 +574,12 @@ function pushInPage(name, value) {
   return true;
 }
 
-async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null, block = [], gpc = false } = {}) {
+async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null, block = [], debug = false, gpc = false } = {}) {
   const u = new URL(url);
   const map = await active();
   if (map[tabId]) return { rec: map[tabId].rec };
   // First, and not caught: a recording that promised to keep test hits out must not start without the rules.
-  await setRules(tabId, { testMode, block, gpc });
+  await setRules(tabId, { testMode, block, debug, gpc });
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
@@ -651,7 +655,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // From the panel, an extension page: only those may start or stop a recording, never a web page's content script.
   if (!fromExtensionPage) return false;
   const run = async () => {
-    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: ["all", "ads"].includes(msg.testMode) ? msg.testMode : null, block: Array.isArray(msg.block) ? msg.block.map(String) : [], gpc: msg.gpc === true });
+    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: ["all", "ads"].includes(msg.testMode) ? msg.testMode : null, block: Array.isArray(msg.block) ? msg.block.map(String) : [], debug: msg.debug === true, gpc: msg.gpc === true });
     // Start over: stop, then keep the recording in History or delete it, and optionally clear the site's cookies.
     if (msg.type === "reset") {
       const { rec } = await stop(msg.tabId);

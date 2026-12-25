@@ -131,6 +131,7 @@ export function setupView() {
     option("optClear", t.clear, t.clearHelp, s.clear, (v) => actions.setOption("clear", v)),
     option("optTest", t.test, t.testHelp, s.test, (v) => actions.setOption("test", v)),
     s.test ? el("div", { class: "subopt" }, option("optTestGa4", t.testGa4, t.testGa4Help, s.testGa4, (v) => actions.setOption("testGa4", v))) : null,
+    option("optDebug", t.debug, t.debugHelp, s.debug, (v) => actions.setOption("debug", v)),
     option("optBlock", t.block, t.blockHelp, s.block, (v) => actions.setOption("block", v)),
     option("optGpc", t.gpc, t.gpcHelp, s.gpc, (v) => actions.setOption("gpc", v)),
     s.startFailed ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: t.testFailed })) : null);

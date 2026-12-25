@@ -174,7 +174,7 @@ export function findingsView(model) {
     passedBtn, passList, coverage,
     el("div", { class: "actions" },
       button(t.openReport, () => actions.openReport(), { cls: "btn primary lg block", ico: "ext" }),
-      el("div", { class: "two three" }, button(t.exportHtml, () => actions.exportHtml(), { cls: "btn", ico: "download" }), button(t.exportJson, () => actions.exportJson(), { cls: "btn", ico: "download" }), button(t.exportHar, () => actions.exportHar(), { cls: "btn", ico: "download" })),
+      el("div", { class: "two" }, button(t.exportHtml, () => actions.exportHtml(), { cls: "btn", ico: "download" }), button(t.exportJson, () => actions.exportJson(), { cls: "btn", ico: "download" }), button(t.exportCsv, () => actions.exportCsv(), { cls: "btn", ico: "download" }), button(t.exportHar, () => actions.exportHar(), { cls: "btn", ico: "download" })),
       el("p", { class: "small", style: { textAlign: "center", margin: 0 }, text: t.exportNote })));
 }
 

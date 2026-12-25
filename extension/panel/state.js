@@ -6,14 +6,14 @@ export const state = {
   lang: "en", theme: "system", mask: false, onboarded: true, tour: null, // tour: the onboarding screen shown (0–2) or null
   tab: null, live: null, rec: null, recording: null, events: [], current: null, // current: the site's latest recording id
   view: "events", leftSite: null, tabClosed: false,
-  setup: { host: null, platforms: [], detected: [], granted: false, plan: null, planError: null, gtm: null, gtmError: null, gtmFound: [], reload: true, clear: false, test: false, testGa4: false, block: false, gpc: false, startFailed: false, denied: false },
+  setup: { host: null, platforms: [], detected: [], granted: false, plan: null, planError: null, gtm: null, gtmError: null, gtmFound: [], reload: true, clear: false, test: false, testGa4: false, block: false, gpc: false, debug: false, startFailed: false, denied: false },
   filter: { search: "", on: null, extra: new Set(), sentTo: "any" }, // on: platforms pressed (null = the selected ones)
   open: new Set(), openSteps: new Set(), closedSteps: new Set(), openItems: new Set(), compare: new Set(), openSecs: new Set(),
   detailView: "readable", groupsOpen: {}, paramFilter: "",
   dl: { search: "", hideGtm: true, showFired: true, open: new Set(), test: null },
   diff: null, // { rec, base, when, result | error }: the open recording compared with an earlier one
   findingsFilter: null, passedOpen: false, analysis: null, analysisError: false,
-  history: { all: false, list: [], undo: null },
+  history: { all: false, list: [], undo: null, error: null },
   layer: null, // { kind: "menu" | "reset" | "shortcuts" | "notSelected", ... }
   hints: {}, newKeys: new Set(), flash: null, pendingScroll: null,
 };

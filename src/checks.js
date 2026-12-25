@@ -811,7 +811,7 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
   const tagStates = tagConsentStates(run);
   const tagDefault = tagStates.find((st) => st.usedDefault) ?? null;
   const defaultEntry = run.dataLayerLog.find((e) => isConsentCommand(e, "default"));
-  if (plan.consent_mode) {
+  if (plan.consent_mode && !run.requestsOnly) {
     if (!defaultEntry && !tagDefault) {
       findings.push({ ...base, severity: "risk", check: "consent_default_missing", detail: d.consentDefaultMissing() });
     } else if ((defaultEntry && firstGoogleHit && sentBefore(firstGoogleHit, defaultEntry)) || tagStates.some((st) => st.wasSetLate)) {
@@ -883,7 +883,8 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
   // fires its tags and gets the visitor's answer all in one step.
   const grantPush = run.dataLayerLog.find((e) => isConsentCommand(e, "update") && e.value[2]?.ad_storage === "granted" && e.step === granted);
   const beforeGrantInStep = (hit) => hit.step === granted && typeof hit.t === "number" && typeof grantPush?.t === "number" && hit.t < grantPush.t;
-  for (const hit of legalHits) {
+  // Without the page, whether the visitor had accepted is not known.
+  for (const hit of run.requestsOnly ? [] : legalHits) {
     // Hits from the reject click on are covered by the after_reject check.
     if (rejectStep !== null && hit.step >= rejectStep) continue;
     const early = granted === null || hit.step < granted || beforeGrantInStep(hit);

@@ -61,7 +61,7 @@ function userDataOfPush(value, site) {
 /** The run's own words (the start step, the journey's goal and note) in a report language. */
 export const labelsFor = (lang) => {
   const m = messages(lang).extension;
-  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest, testPush: m.runTestPush, blocked: m.runBlocked };
+  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest, testPush: m.runTestPush, blocked: m.runBlocked, imported: m.runImported };
 };
 
 /** Whose accounts a recording's hits reached: true, false, or "ga4" for a test mode that let only GA4's through. */
@@ -79,11 +79,11 @@ export const KINDS = ["step", "request", "status", "push", "load", "message", "c
 /**
  * The run for one recording.
  * @param {object[]} events the recording's events in the order they were stored ({ t, seq, kind, ... })
- * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, blocked?: string[], labels?: { start: string, goal: string, note: string, consentTest: string, testPush: string, blocked: string } }} info
+ * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, blocked?: string[], imported?: string | null, labels?: { start: string, goal: string, note: string, consentTest: string, testPush: string, blocked: string, imported: string } }} info
  *   providers: the platforms to check (src/parsers.js PROVIDERS keys), or null for every one seen. labels: the
  *   start step's name and the journey's goal and notes in the report's language (messages(lang).extension).
  *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js); "ads": but GA4's.
- *   blocked: platforms the tester had blocked in the tab.
+ *   blocked: platforms the tester had blocked in the tab. imported: the HAR file's name, for a recording made from one.
  */
 export function buildRun(events, info) {
   const labels = { ...labelsFor("en"), ...info.labels };
@@ -293,7 +293,7 @@ export function buildRun(events, info) {
     viewport: "desktop",
     goal: labels.goal,
     completed: true,
-    note: [labels.note, steps.some((s) => s.consentTest) && labels.consentTest, steps.some((s) => s.testPush) && labels.testPush, info.blocked?.length && labels.blocked].filter(Boolean).join(" "),
+    note: [info.imported ? labels.imported : labels.note, steps.some((s) => s.consentTest) && labels.consentTest, steps.some((s) => s.testPush) && labels.testPush, info.blocked?.length && labels.blocked].filter(Boolean).join(" "),
     ...splitRun({ hits, containerLoads, dataLayerLog }),
     steps,
     consentStep: null,
@@ -321,6 +321,8 @@ export function buildRun(events, info) {
     pageErrors,
     landing: null,
     source: "extension",
+    // From a HAR file: no check may take a missing push, cookie or consent command for one the site does not have.
+    ...(info.imported ? { requestsOnly: true } : {}),
   };
 }
 

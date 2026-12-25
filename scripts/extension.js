@@ -30,6 +30,7 @@ export const EXTENSION_ROOTS = [
   "src/page-hook.js",
   "src/glossary.js",
   "src/cmp.js",
+  "src/csv.js",
   "src/tcf.js",
 ];
 

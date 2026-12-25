@@ -417,6 +417,60 @@ try {
   await tcfPanel.close();
   await tcfTab.close();
 
+  // DebugView marks go on GA4's hits while test mode holds the rest back; the recording keeps the hit as it was, once.
+  const debugTab = await context.newPage();
+  await debugTab.goto(`${base}/sst.html?debug`);
+  const debugTabId = await worker.evaluate(async () => (await globalThis.chrome.tabs.query({})).find((t) => t.url?.endsWith("/sst.html?debug")).id);
+  const debugPanel = await context.newPage();
+  debugPanel.on("pageerror", (e) => errors.push(e.message));
+  await debugPanel.goto(`chrome-extension://${id}/panel/panel.html?tab=${debugTabId}`);
+  await debugPanel.click("#startOver");
+  await debugPanel.click("#resetGo");
+  for (const opt of ["optTest", "optTestGa4", "optDebug"]) await debugPanel.click(`label[for=${opt}]`);
+  await worker.evaluate(() => {
+    globalThis.seenDebug = [];
+    globalThis.chrome.webRequest.onErrorOccurred.addListener((d) => globalThis.seenDebug.push([d.url, d.error]), { urls: ["https://*.google-analytics.com/*"] });
+  });
+  await debugPanel.click("#record");
+  await debugPanel.waitForSelector("#testBanner");
+  await debugTab.waitForLoadState("load");
+  // A host that does not exist, so nothing reaches Google.
+  await debugTab.evaluate(() => navigator.sendBeacon("https://nohost.google-analytics.com/g/collect?v=2&tid=G-DBG1&cid=9.9&en=debugged", ""));
+  await debugTab.waitForTimeout(1500);
+  await debugPanel.click("#stop");
+  await debugPanel.waitForSelector("#verdict:not(:empty)");
+  const debugSeen = await worker.evaluate(() => globalThis.seenDebug);
+  assert.equal(debugSeen.length, 1, JSON.stringify(debugSeen));
+  assert.match(debugSeen[0][0], /en=debugged&_dbg=1&ep\.debug_mode=true$/);
+  const debugKept = await debugPanel.evaluate(async () => {
+    const { listRecordings, getEvents } = await import("../lib/store.js");
+    return (await getEvents((await listRecordings())[0].id)).filter((e) => e.kind === "request" && e.url.includes("G-DBG1")).map((e) => e.url);
+  });
+  assert.equal(debugKept.length, 1, "a rewritten hit is recorded once");
+  assert.ok(!debugKept[0].includes("_dbg"), "as the site sent it");
+  const [csv] = await Promise.all([debugPanel.waitForEvent("download"), debugPanel.click("text=/^timeline\\.csv$/")]);
+  assert.match(await readFile(await csv.path(), "utf8"), /,hit,ga4,debugged,/);
+
+  // A HAR file from elsewhere opens as a recording of its own site.
+  await debugPanel.click('[data-tab="history"]');
+  await debugPanel.setInputFiles("#harFile", { name: "bad.har", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await debugPanel.waitForSelector("text=This is not a HAR file.");
+  const harEntry = (s, url, mime, status) => ({ startedDateTime: `2026-12-20T10:00:0${s}.000Z`, request: { method: "GET", url, headers: [] }, response: { status, content: { mimeType: mime } } });
+  await debugPanel.setInputFiles("#harFile", { name: "phone.har", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ log: { entries: [
+    harEntry(1, "https://shop.example.com/", "text/html", 200),
+    harEntry(2, "https://region1.google-analytics.com/g/collect?v=2&tid=G-X&cid=1.2&en=purchase&epn.value=5", "", 204),
+  ] } })) });
+  await debugPanel.waitForSelector("#importBanner");
+  await debugPanel.waitForSelector("#verdict:not(:empty)");
+  await debugPanel.waitForSelector("text=/purchase.*currency/i");
+  await debugPanel.evaluate(async () => {
+    const { deleteRecording, listRecordings } = await import("../lib/store.js");
+    for (const r of await listRecordings()) if (r.imported) await deleteRecording(r.id);
+    await globalThis.chrome.storage.local.set({ setupOptions: {} });
+  });
+  await debugPanel.close();
+  await debugTab.close();
+
   // The site's own published container: offered in setup, downloaded and read without running it, named in Findings.
   const liveTab = await context.newPage();
   await liveTab.goto(`${base}/live.html`);

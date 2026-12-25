@@ -86,6 +86,25 @@ export function blockRules(tabId, firstId, platforms) {
   }));
 }
 
+// What marks a hit for DebugView: ep.debug_mode is what gtag.js adds with debug_mode on (seen in December 2026), for the
+// one event an address carries; _dbg speaks for the whole request, so for a batch whose events are in the body too.
+const DEBUG_MARKS = [{ key: "_dbg", value: "1" }, { key: "ep.debug_mode", value: "true" }];
+
+/** The rule that marks GA4's hits for DebugView. It goes before test mode's rule that lets GA4 through. */
+export const debugRule = (tabId, id) => ({
+  id, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { addOrReplaceParams: DEBUG_MARKS } } } },
+  condition: { tabIds: [tabId], regexFilter: GA4_PATTERN, isUrlFilterCaseSensitive: false, resourceTypes: ["image", ...OTHER_TYPES] },
+});
+
+/** Whether a redirect is that rule's: the same address with the marks on it. */
+export function isDebugRewrite(from, to) {
+  try {
+    const [a, b] = [new URL(from), new URL(to)];
+    const marked = (u) => DEBUG_MARKS.every(({ key, value }) => u.searchParams.get(key) === value);
+    return a.origin === b.origin && a.pathname === b.pathname && !marked(a) && marked(b);
+  } catch { return false; }
+}
+
 /** The rule that sends Global Privacy Control's header with everything the tab loads, the page itself included. */
 export const gpcRule = (tabId, id) => ({
   id, priority: 1, action: { type: "modifyHeaders", requestHeaders: [{ header: "Sec-GPC", operation: "set", value: "1" }] },

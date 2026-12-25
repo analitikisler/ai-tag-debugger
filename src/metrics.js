@@ -282,7 +282,9 @@ export function consentCompliance({ plan = null, runs = [], findings = [], conse
     const scenarios = table ? Object.fromEntries(["before", ...CONSENT_STATES].map((s) => [s, scenarioCount(platform, s, false)])) : null;
     return { platform, ad: AD_PLATFORMS.has(platform), beforeConsent, afterReject, afterAnalyticsOnly, scenarios, status };
   });
-  const defaults = runs.map(consentDefaultIn);
+  // A run read from a HAR file (requestsOnly) cannot show a consent command, so it says nothing about one.
+  const seen = runs.filter((r) => !r.requestsOnly);
+  const defaults = seen.map(consentDefaultIn);
   const consentMode = {
     expected: Boolean(plan?.consent_mode),
     defaultPresent: defaults.length ? defaults.every((d) => d.present) : null,
@@ -299,7 +301,7 @@ export function consentCompliance({ plan = null, runs = [], findings = [], conse
   let status = "pass";
   if (rows.some((r) => r.status === "fail") || checks.some((c) => CONSENT_FAIL_CHECKS.has(c))) status = "fail";
   else if (rows.some((r) => r.status === "attention") || checks.some((c) => CONSENT_ATTENTION_CHECKS.has(c))) status = "attention";
-  else if (!runs.length && !consentScenarios) status = "unknown";
+  else if (!seen.length && !consentScenarios) status = "unknown";
   return { status, consentMode, platforms: rows, scenarios, findings: checks };
 }
 
