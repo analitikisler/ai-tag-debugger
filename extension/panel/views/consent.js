@@ -1,5 +1,6 @@
 // The Consent tab (§7): what the visitor chose (state, in words) and whether the tags obeyed (compliance, per
 // platform in sentences) are two separate questions, answered in two separate places. Never "OK" or "mixed".
+import { TCF_PURPOSES, TCF_VENDORS } from "../../core/tcf.js";
 import { state, m, actions } from "../state.js";
 import { el, icon, button, upper } from "../ui.js";
 import { consentReport, routesOf } from "../model.js";
@@ -142,13 +143,25 @@ function testCard() {
   el("p", { class: "small", text: c.testHelp })) });
 }
 
+/** What the visitor allowed through the IAB framework, for the ad platforms that are on its list. */
+function tcfCard(model) {
+  const c = m().consent;
+  const s = model.tcf;
+  if (!s) return null;
+  if (!s.applies) return card(c.tcfTitle, { body: el("p", { class: "small tcf", text: c.tcfOff }) });
+  const shown = Object.entries(TCF_VENDORS).filter(([key]) => model.chosen?.includes(key) ?? true);
+  return card(c.tcfTitle, { right: el("span", { text: c.tcfCount(s.purposes.length, TCF_PURPOSES) }), body: el("table", { class: "ct" }, el("tbody", {},
+    el("tr", {}, el("td", { class: "sig" }, c.tcfStorage, el("span", { class: "w", text: c.tcfPurpose(1) })), el("td", {}, statePill(s.purposes.includes(1) ? "granted" : "denied"))),
+    shown.map(([key, id]) => el("tr", {}, el("td", { class: "sig" }, PROVIDERS[key], el("span", { class: "w", text: c.tcfVendor(id) })), el("td", {}, statePill(s.vendors?.[id] ? "granted" : "denied"))))))});
+}
+
 export function consentView(model) {
   const c = m().consent;
   const full = consentReport(model, model.chosen);
   const r = { ...full, updates: changes(full) };
   const routes = routesOf(model);
   const serverNames = new Set((routes?.blocks ?? []).flatMap((b) => b.cookies.map((ck) => ck.name)));
-  const overline = [r.default || model.consent.length ? c.mode : null, model.cmp ? c.cmp(model.cmp) : null].filter(Boolean).join(" · ");
+  const overline = [r.default || model.consent.length ? c.mode : null, model.cmp ? c.cmp(model.cmp) : null, model.gpc ? c.gpcOn : null].filter(Boolean).join(" · ");
   const hero = el("div", { class: "c-hero" }, overline ? el("div", { class: "small", text: overline }) : null, lead(model, r), flowLine(model, r),
     model.steps.some((s) => s.consentTest) ? el("p", { class: "small", id: "consentTested", text: c.tested }) : null);
   const cookies = r.cookiesBefore.length || r.cookiesAfter.length ? el("section", { class: "sec" },
@@ -157,6 +170,6 @@ export function consentView(model) {
     el("div", { class: "sec-h", style: { borderTop: "1px solid var(--line)" } }, upper(c.cookiesAfter), el("span", { class: "c", text: String(r.cookiesAfter.length) })),
     r.cookiesAfter.length ? cookieChips(r.cookiesAfter, false, serverNames) : el("div", { class: "cookies small", text: "—" })) : null;
   const gloss = card(c.gloss, { key: "consent-gloss", openDefault: false, body: el("div", { class: "gloss" }, c.glossLines.map(([b, rest]) => el("p", {}, el("b", { text: b }), ` ${rest}`))) });
-  return el("div", { class: "consent-body", role: "region", "aria-label": m().tabs.consent }, hero, state.live && r.default ? testCard() : null, stateTable(model, r), respect(model, r), cookies, gloss);
+  return el("div", { class: "consent-body", role: "region", "aria-label": m().tabs.consent }, hero, state.live && r.default ? testCard() : null, stateTable(model, r), tcfCard(model), respect(model, r), cookies, gloss);
 }
 

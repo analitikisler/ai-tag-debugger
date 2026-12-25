@@ -150,7 +150,7 @@ export function findingsView(model) {
   let coverage = null;
   if (cov && cov.planned) {
     const { seen, total } = coverageOf(cov);
-    const missing = (cov.events ?? []).filter((e) => e.bucket === "missing").map((e) => e.name);
+    const missing = (cov.events ?? []).filter((e) => e.bucket === "missing").map((e) => e.event);
     coverage = el("div", { class: "coverage" },
       el("div", { class: "row" }, el("span", {}, el("b", { text: t.coverage }), state.recording.plan?.name ? el("span", { class: "small", text: ` · ${state.recording.plan.name}` }) : null), el("span", { class: "small", text: t.seen(seen, total) })),
       el("div", { class: "bar" }, el("i", { style: { width: `${total ? Math.round((seen / total) * 100) : 0}%` } })),
@@ -169,12 +169,12 @@ export function findingsView(model) {
       fixShown.add(fix);
       return findingCard(f, model, first);
     }),
-    !state.findingsFilter || state.findingsFilter === "info" ? unselectedCard(unselected) : null,
+    !state.findingsFilter || state.findingsFilter === "info" ? unselectedCard(unselected.filter((k) => !state.recording.blocked?.includes(k))) : null,
     !problems.length && !state.findingsFilter ? el("div", { class: "passed", text: t.none }) : null,
     passedBtn, passList, coverage,
     el("div", { class: "actions" },
       button(t.openReport, () => actions.openReport(), { cls: "btn primary lg block", ico: "ext" }),
-      el("div", { class: "two" }, button(t.exportHtml, () => actions.exportHtml(), { cls: "btn", ico: "download" }), button(t.exportJson, () => actions.exportJson(), { cls: "btn", ico: "download" })),
+      el("div", { class: "two three" }, button(t.exportHtml, () => actions.exportHtml(), { cls: "btn", ico: "download" }), button(t.exportJson, () => actions.exportJson(), { cls: "btn", ico: "download" }), button(t.exportHar, () => actions.exportHar(), { cls: "btn", ico: "download" })),
       el("p", { class: "small", style: { textAlign: "center", margin: 0 }, text: t.exportNote })));
 }
 

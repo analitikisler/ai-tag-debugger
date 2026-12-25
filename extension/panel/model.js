@@ -150,6 +150,8 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
   const containers = new Set();
   const tagStates = []; // the Google tag's own consent state, read from the page after each load
   let cmp = null;
+  let gpc = false; // Global Privacy Control was on
+  let tcf = null; // what the visitor allowed through the IAB framework, last reading
   let cur = null;
   let pageHost = null; // the recorded page's host, so a first-party server container can be told from a third-party one
   const open = (e, label, action) => {
@@ -179,6 +181,8 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
     } else if (e.kind === "page") {
       if (e.title && !cur.title) cur.title = e.title;
       if (e.cmp?.vendor) cmp ??= e.cmp.vendor;
+      if (e.tcf) tcf = e.tcf;
+      gpc ||= e.gpc === true;
       if (e.tagConsent?.entries) tagStates.push({ t: e.t, step: cur.index, entries: e.tagConsent.entries });
       for (const c of e.registry ?? []) if (c?.id) containers.add(c.id);
     } else if (e.kind === "request") {
@@ -312,7 +316,7 @@ export function buildModel(events, { platforms = null, plan = null } = {}) {
   const ids = {};
   for (const r of rows) if (r.kind === "hit" && r.hit.id) (ids[r.platform] ??= new Set()).add(r.hit.id);
   const multiId = Object.fromEntries(Object.entries(ids).filter(([, set]) => set.size > 1).map(([k, set]) => [k, [...set]]));
-  return { multiId, steps, rows, pushes, consent, cookies: [...cookies.values()], counts, other, chosen: chosen ? [...chosen] : null, cmp, containers: [...containers], server };
+  return { multiId, steps, rows, pushes, consent, cookies: [...cookies.values()], counts, other, chosen: chosen ? [...chosen] : null, cmp, tcf, gpc, containers: [...containers], server };
 }
 
 const hostOf = (url) => {

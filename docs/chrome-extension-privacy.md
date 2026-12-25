@@ -2,7 +2,7 @@
 
 [Türkçe](chrome-extension-privacy.tr.md)
 
-Last updated: 24 December 2026. Publisher: Analitik İşler, the maintainers of [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger).
+Last updated: 25 December 2026. Publisher: Analitik İşler, the maintainers of [ai-tag-debugger](https://github.com/analitikisler/ai-tag-debugger).
 
 The ai tag debugger Chrome extension records the analytics and advertising tracking of a website while you browse it, and checks it. Everything it records stays in your browser. It has no account, no analytics of its own and no server of ours to send anything to.
 
@@ -35,8 +35,8 @@ Nothing goes to us or to anyone else, with these exceptions, each started by you
 
 - **A server container you connect.** If you connect an ai tagging server, the extension reads that server's trace list with the admin token you entered, and keeps only the traces of requests your tab sent. If you connect Google's server-side GTM, it opens that container's preview with the preview link you entered or that Tag Manager opened, which sets three short-lived preview cookies (`gtm_auth`, `gtm_debug`, `gtm_preview`) on that server's domain. These cookies are removed when the recording stops. The token and link are sent only to that server.
 - **A published container you ask it to read.** If you press "Read GTM-… from the site", the extension downloads the Tag Manager script the page itself loads, from the same address (Google's, or the site's own), without cookies, and again each time you start a recording of that site. It reads the script as text and never runs it. Remove the container in setup to stop this.
-- **Exports.** "report.html" and "capture.json" are files you download to your computer. Emails, phone numbers and user IDs in them are masked.
-- **The site's own tracking.** The tracking requests the site sends while you browse reach its analytics and ad accounts, as on any visit. The extension does not send them or change them. If you tick "Keep test hits out of the real accounts", it answers them in your browser until you stop, so they are not sent.
+- **Exports.** "report.html", "capture.json" and the HAR file are files you download to your computer. Emails, phone numbers and user IDs in them are masked.
+- **The site's own tracking.** The tracking requests the site sends while you browse reach its analytics and ad accounts, as on any visit. The extension does not send them or change them, unless you tick one of the options below. If you tick "Keep test hits out of the real accounts", it answers them in your browser until you stop, so they are not sent. If you tick "Block the platforms you did not select", it stops those platforms' requests in that tab. If you tick "Browse with Global Privacy Control", it adds the `Sec-GPC` header to that tab's requests and sets the matching property in the site's pages, so the site and everyone it calls are told the visitor does not want their data sold or shared.
 
 ## Clearing a site's data
 
@@ -49,10 +49,10 @@ If you tick "Clear this site's cookies first" when you start, or choose to clear
 | Site access (`http://*/*`, `https://*/*`) | To see the tracking requests and the dataLayer of the site you choose to record, whichever site that is. |
 | `webRequest` | To see each tracking request the recorded tab sends, and its answer. |
 | `webNavigation` | To start a new step when the recorded tab loads a page or changes route. |
-| `scripting` | To read the dataLayer, the consent state and the containers in the recorded page. |
+| `scripting` | To read the dataLayer, the consent state (with the purposes and ad vendors allowed in an IAB banner, not its consent string) and the containers in the recorded page, and to set the Global Privacy Control property when you tick it. |
 | `cookies` | To list the recorded site's cookies by name, to check consent; and to set and remove the server-side GTM preview cookies. |
 | `browsingData` | To clear a site's cookies and storage, only when you ask. |
-| `declarativeNetRequestWithHostAccess` | To answer the recorded tab's tracking requests in your browser instead of sending them, only when you tick "Keep test hits out of the real accounts", and only until you stop. |
+| `declarativeNetRequestWithHostAccess` | To answer the recorded tab's tracking requests in your browser instead of sending them, only when you tick "Keep test hits out of the real accounts"; to block the platforms you did not select, or add the Global Privacy Control header, only when you tick those options; and only until you stop. |
 | `tabs` | To find the recorded tab, and a Tag Manager preview tab you open, so the panel can offer to connect it. |
 | `sidePanel` | To show the extension in Chrome's side panel. |
 | `storage`, `unlimitedStorage` | To keep recordings and settings in your browser. |

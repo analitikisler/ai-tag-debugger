@@ -39,7 +39,7 @@ function tagServer(req, res, url) {
     const id = traces.length + 1;
     traces.push({
       id, at: Date.now(), status: 204, error: null,
-      request: { method: req.method, path: url.pathname, query: url.search.slice(1), headers: [], body: "" },
+      request: { method: req.method, path: url.pathname, query: url.search.slice(1), headers: [], body: "" }, gpc: req.headers["sec-gpc"] ?? null,
       result: {
         claimed_by: "GA4", client_error: null, response: { status: 204 }, events: [{ event_name: url.searchParams.get("en") }],
         tags: [{ tag: "GA4", event: 0, outcome: "success", error: null }],
@@ -364,6 +364,58 @@ try {
   await testPanel.evaluate(() => globalThis.chrome.storage.local.set({ setupOptions: {} }));
   await testPanel.close();
   await testTab.close();
+
+  // A banner that refuses everything through the IAB framework, Global Privacy Control on, and only GA4 let through.
+  const tcfTab = await context.newPage();
+  await tcfTab.addInitScript(() => {
+    window.__tcfapi = (cmd, v, cb) => cb({ listenerId: 1, gdprApplies: true, purpose: { consents: {} }, vendor: { consents: {} } }, true);
+  });
+  await tcfTab.goto(`${base}/sst.html?tcf`);
+  assert.notEqual(await tcfTab.evaluate(() => navigator.globalPrivacyControl), true);
+  const tcfTabId = await worker.evaluate(async () => (await globalThis.chrome.tabs.query({})).find((t) => t.url?.endsWith("/sst.html?tcf")).id);
+  const tcfPanel = await context.newPage();
+  tcfPanel.on("pageerror", (e) => errors.push(e.message));
+  await tcfPanel.goto(`chrome-extension://${id}/panel/panel.html?tab=${tcfTabId}`);
+  await tcfPanel.click("#startOver");
+  await tcfPanel.click("#resetGo");
+  for (const key of await tcfPanel.$$eval(".pick", (list) => list.filter((n) => (n.getAttribute("aria-pressed") === "true") !== (n.dataset.platform === "ga4")).map((n) => n.dataset.platform))) await tcfPanel.click(`[data-platform="${key}"]`);
+  await tcfPanel.click("label[for=optBlock]");
+  await tcfPanel.click("label[for=optGpc]");
+  const tcfBefore = traces.length;
+  await tcfPanel.click("#record");
+  await tcfPanel.waitForSelector("#blockBanner");
+  await tcfTab.waitForLoadState("load");
+  await tcfTab.evaluate(() => {
+    navigator.sendBeacon("/g/collect?v=2&tid=G-SST1&cid=9.9&en=tcf_event&gcs=G111");
+    new Image().src = "https://www.facebook.com/tr/?id=1&ev=PageView";
+  });
+  await tcfTab.waitForTimeout(3000);
+  assert.equal(await tcfTab.evaluate(() => navigator.globalPrivacyControl), true, "the page is told about Global Privacy Control");
+  await tcfPanel.click("#stop");
+  await tcfPanel.waitForSelector("#verdict:not(:empty)");
+  await tcfPanel.waitForSelector("text=refuses storing data on the device");
+  assert.match(await tcfPanel.innerText(".coverage"), /Not reached: view_item_list, /);
+  assert.equal(await tcfPanel.locator("text=Meta also sent data").count(), 0, "a blocked platform sent nothing");
+  const [har] = await Promise.all([tcfPanel.waitForEvent("download"), tcfPanel.click("text=/^HAR$/")]);
+  const harLog = JSON.parse(await readFile(await har.path(), "utf8")).log;
+  assert.ok(harLog.entries.some((e) => e.request.url.includes("en=tcf_event")));
+  await tcfPanel.click('[data-tab="consent"]');
+  await tcfPanel.waitForSelector("text=0 of 11 purposes");
+  await tcfPanel.waitForSelector("text=Global Privacy Control on");
+  const meta = await tcfPanel.evaluate(async () => {
+    const { listRecordings, getEvents } = await import("../lib/store.js");
+    const events = await getEvents((await listRecordings())[0].id);
+    const sent = events.find((e) => e.kind === "request" && e.url.includes("facebook.com/tr"));
+    return events.find((e) => e.kind === "status" && e.requestId === sent?.requestId)?.error;
+  });
+  assert.equal(meta, "net::ERR_BLOCKED_BY_CLIENT", "a platform not selected is blocked");
+  assert.ok(traces.length > tcfBefore && traces.slice(tcfBefore).every((t) => t.gpc === "1"), "hits carry Sec-GPC");
+  await tcfTab.reload();
+  assert.notEqual(await tcfTab.evaluate(() => navigator.globalPrivacyControl), true, "and not after Stop");
+  assert.equal(await worker.evaluate(async () => (await globalThis.chrome.declarativeNetRequest.getSessionRules()).length), 0);
+  await tcfPanel.evaluate(() => globalThis.chrome.storage.local.set({ setupOptions: {}, platforms: {} }));
+  await tcfPanel.close();
+  await tcfTab.close();
 
   // The site's own published container: offered in setup, downloaded and read without running it, named in Findings.
   const liveTab = await context.newPage();

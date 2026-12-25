@@ -1,5 +1,6 @@
 // Which consent platform a page runs and how it is set up, read from the platform's own objects in the page,
 // so a report can say what the agent otherwise has to dig out of the platform's bundle by hand.
+import { TCF_PURPOSES } from "./tcf.js";
 
 /**
  * Runs in the page. Efilli, CookieYes, OneTrust and Cookiebot in full, as far as each exposes it: the site bundle
@@ -132,7 +133,7 @@ const hostPath = (url) => {
 export function cmpFacts(m, runs) {
   const cmp = runs.map((r) => r.cmp).find(Boolean) ?? null;
   const dates = runs.flatMap(cmpScriptDates);
-  if (!cmp && !dates.length) return null;
+  if (!cmp && !dates.length && !runs.some((r) => r.tcfLog?.length)) return null;
   const c = m.ui.cmp;
   const vendor = cmp?.vendor ?? c.unknown;
   const facts = [];
@@ -163,5 +164,7 @@ export function cmpFacts(m, runs) {
   }
   if (typeof cmp?.autoBlocking === "boolean") facts.push(cmp.vendor === "CookieYes" ? c.providerBlocking(cmp.blockingRules ?? 0) : c.autoBlocking(cmp.autoBlocking, cmp.blockingRules ?? 0));
   if (typeof cmp?.tcf === "boolean") facts.push(c.tcf(cmp.tcf));
+  const tcf = runs.map((r) => r.tcfLog?.at(-1)).find(Boolean);
+  if (tcf) facts.push(tcf.applies ? c.tcfState(tcf.purposes, TCF_PURPOSES) : c.tcfNotApplied);
   return { vendor, facts };
 }

@@ -4,6 +4,7 @@
 import { messages } from "./i18n.js";
 import { isOwnAddress, siteOf } from "./redact.js";
 import { campaignParamsIn } from "./campaign.js";
+import { refusedAt, TCF_VENDORS } from "./tcf.js";
 import { CONSENT_SIGNALS, PROVIDERS, providerLabel } from "./parsers.js";
 import { decodeGa4Item } from "./glossary.js";
 import { containersNotRun, duplicateLoads, loadSources, scriptFailed, splitLayers } from "./containers.js";
@@ -952,6 +953,36 @@ export function checkRun(plan, run, { lang = "en" } = {}) {
     const apart = platform === "google_ads" && (run.network ?? []).some((c) => /\/pagead\/form-data\//.test(c.url));
     if (!conversion || apart || sent.some((h) => h.userData?.fields?.length)) continue;
     findings.push({ ...base, severity: "info", check: "user_data_missing", platform, event: conversion.name, step: stepLabel(conversion.step), detail: d.userDataMissing(platform, conversion.name) });
+  }
+
+  // What the visitor allowed through the IAB framework, against what the ad platforms sent. Purpose 1 is storing data on
+  // the device, which Google's ad_storage stands for.
+  if (run.tcfLog?.length) {
+    const seen = new Set();
+    for (const hit of legalHits) {
+      const id = TCF_VENDORS[hit.platform];
+      const noStorage = GOOGLE_PLATFORMS.has(hit.platform) && hit.consent?.ad_storage === "granted" && refusedAt(run.tcfLog, hit.t, (s) => s.applies && !s.purposes.includes(1));
+      const noVendor = !noStorage && id && !(GOOGLE_PLATFORMS.has(hit.platform) && hit.consent?.ad_storage === "denied") && refusedAt(run.tcfLog, hit.t, (s) => s.applies && s.purposes.includes(1) && !s.vendors[id]);
+      const k = `${noStorage ? "storage" : "vendor"}|${hit.platform}`;
+      if (!(noStorage || noVendor) || seen.has(k)) continue;
+      seen.add(k);
+      const found = { ...base, severity: "risk", platform: hit.platform, event: hit.name, step: stepLabel(hit.step) };
+      findings.push(noStorage
+        ? { ...found, check: "tcf_mismatch", detail: fromWidget(hit, d.tcfMismatch(hit.platform, hit.name)) }
+        : { ...found, check: "tcf_vendor_refused", detail: fromWidget(hit, d.tcfVendorRefused(hit.platform, hit.name, id)) });
+    }
+  }
+
+  // Global Privacy Control: some US states make it an opt-out of selling and sharing data. Whether one applies to the
+  // visitor is not known here, so this says what was sent. Google's rdp and npa and Meta's LDU limit how it is used.
+  if (run.gpc) {
+    const limited = (hit) => {
+      let query = String(hit.url ?? "");
+      try { query = decodeURIComponent(query); } catch { /* read as it is */ }
+      return /[?&;](rdp=1|npa=1|dpo(\[\])?=[^&]*LDU)/.test(query) || String(hit.params?.dpo ?? "").includes("LDU");
+    };
+    const sent = legalHits.filter((h) => (NON_GOOGLE_AD_PLATFORMS.has(h.platform) || (h.platform === "google_ads" && h.consent?.ad_storage !== "denied")) && !limited(h));
+    if (sent.length) findings.push({ ...base, severity: "info", check: "gpc_ad_hits", step: stepLabel(sent[0].step), detail: d.gpcAdHits([...new Set(sent.map((h) => providerLabel(h.platform)))], sent.length) });
   }
 
   // Unhashed user data in the dataLayer. Valid for GTM enhanced conversions (Google hashes it

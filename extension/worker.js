@@ -8,13 +8,13 @@ import { siteOf } from "./core/redact.js";
 import { messages } from "./core/i18n.js";
 import { containersInPage, googleConsentStateInPage, pageProblemInPage } from "./core/page-hook.js";
 import { detectCmpInPage } from "./core/cmp.js";
+import { tcfInPage } from "./core/tcf.js";
 import { bodyText } from "./lib/body.js";
 import { addEvents, deleteRecording, prune, putRecording, getRecording } from "./lib/store.js";
 import { POLL_LIMIT, isTraceList, matchTrace, mayMatch, serverOrigin, slimTrace } from "./lib/server.js";
-import { isLocalAnswer, rulesFor } from "./lib/testmode.js";
+import { blockRules, gpcRule, isLocalAnswer, rulesFor } from "./lib/testmode.js";
 import { addMessages, freshen, parseMemo, previewLink, previewQuery, sessionOf, traceOf } from "./lib/sgtm.js";
 
-const SCRIPT_IDS = ["aitd-bridge", "aitd-hook"];
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -56,12 +56,15 @@ async function language() {
 /** The page hook and its bridge run on the recorded sites only, in every frame, before the site's own scripts. */
 async function syncScripts(map) {
   const origins = [...new Set(Object.values(map).map((a) => a.origin))];
-  await chrome.scripting.unregisterContentScripts({ ids: SCRIPT_IDS }).catch(() => {});
+  // All of them: naming one that is not registered fails the whole call.
+  await chrome.scripting.unregisterContentScripts().catch(() => {});
   if (!origins.length) return;
   const matches = origins.map((o) => `${o}/*`);
+  const gpc = [...new Set(Object.values(map).filter((a) => a.gpc).map((a) => `${a.origin}/*`))];
   await chrome.scripting.registerContentScripts([
     { id: "aitd-bridge", matches, js: ["bridge.js"], runAt: "document_start", allFrames: true, world: "ISOLATED", persistAcrossSessions: false },
     { id: "aitd-hook", matches, js: ["core/page-hook-main.js"], runAt: "document_start", allFrames: true, world: "MAIN", persistAcrossSessions: false },
+    ...(gpc.length ? [{ id: "aitd-gpc", matches: gpc, js: ["gpc.js"], runAt: "document_start", allFrames: true, world: "MAIN", persistAcrossSessions: false }] : []),
   ]);
 }
 
@@ -117,10 +120,10 @@ async function snapshotCookies(rec, tabId, url) {
 async function readPage(rec, tabId) {
   const run = (func) => chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, world: "MAIN", func })
     .then(([r]) => r?.result ?? null, () => null);
-  const [found, tagConsent, problem, title, cmp] = await Promise.all([run(containersInPage), run(googleConsentStateInPage), run(pageProblemInPage), run(() => document.title), run(detectCmpInPage)]);
-  if (!found && !tagConsent && !problem) return;
+  const [found, tagConsent, problem, title, cmp, tcf, gpc] = await Promise.all([run(containersInPage), run(googleConsentStateInPage), run(pageProblemInPage), run(() => document.title), run(detectCmpInPage), run(tcfInPage), run(() => navigator.globalPrivacyControl === true)]);
+  if (!found && !tagConsent && !problem && !tcf && !gpc) return;
   // Only the consent platform's name is kept: the panel says "Efilli banner detected", nothing more.
-  await record(rec, { kind: "page", registry: found?.registry ?? [], preloads: found?.preloads ?? [], tagConsent, problem, title: String(title ?? "").slice(0, 200), ...(cmp?.vendor ? { cmp: { vendor: String(cmp.vendor).slice(0, 60) } } : {}) }, tabId);
+  await record(rec, { kind: "page", registry: found?.registry ?? [], preloads: found?.preloads ?? [], tagConsent, problem, title: String(title ?? "").slice(0, 200), ...(cmp?.vendor ? { cmp: { vendor: String(cmp.vendor).slice(0, 60) } } : {}), ...(tcf ? { tcf } : {}), ...(gpc ? { gpc } : {}) }, tabId);
 }
 
 /** Reads the page now and again a little later: GTM often registers after the load event. */
@@ -537,11 +540,18 @@ async function connectServer(rec, host) {
   return srv.url;
 }
 
-/** Answers the tab's tracking requests here from now on ("all", or "ads" for all but GA4's own), or stops doing so. */
-async function setTestMode(tabId, mode) {
+/**
+ * What happens to the tab's requests from now on, in place of what was set before; nothing by default.
+ * testMode: tracking requests are answered here ("all", or "ads" for all but GA4's own). block: platforms stopped
+ * altogether. gpc: every request says Global Privacy Control is on.
+ */
+async function setRules(tabId, { testMode = null, block = [], gpc = false } = {}) {
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const removeRuleIds = rules.filter((r) => r.condition.tabIds?.includes(tabId)).map((r) => r.id);
-  const addRules = mode ? rulesFor(tabId, Math.max(0, ...rules.map((r) => r.id)) + 1, { ga4: mode === "ads" }) : [];
+  const first = Math.max(0, ...rules.map((r) => r.id)) + 1;
+  const addRules = testMode ? rulesFor(tabId, first, { ga4: testMode === "ads" }) : [];
+  addRules.push(...blockRules(tabId, first + addRules.length, block));
+  if (gpc) addRules.push(gpcRule(tabId, first + addRules.length));
   if (removeRuleIds.length || addRules.length) await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
 }
 
@@ -560,24 +570,24 @@ function pushInPage(name, value) {
   return true;
 }
 
-async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null } = {}) {
+async function start(tabId, url, providers = null, { reload = true, clearCookies = false, testMode = null, block = [], gpc = false } = {}) {
   const u = new URL(url);
   const map = await active();
   if (map[tabId]) return { rec: map[tabId].rec };
   // First, and not caught: a recording that promised to keep test hits out must not start without the rules.
-  await setTestMode(tabId, testMode);
+  await setRules(tabId, { testMode, block, gpc });
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const host = u.hostname.replace(/^www\./, "");
   const rec = `${host}/${stamp}`;
   const { plans = {}, containers = {} } = await chrome.storage.local.get(["plans", "containers"]);
-  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null, ...(testMode ? { testMode } : {}) });
+  await putRecording({ id: rec, host, site: u.origin, startedAt: now.getTime(), stoppedAt: null, lang: await language(), plan: plans[host] ?? null, gtm: containers[host] ?? null, providers: Array.isArray(providers) && providers.length ? providers.map(String) : null, ...(testMode ? { testMode } : {}), ...(block.length ? { blocked: block } : {}) });
   await prune(host);
   // With a reload the recording starts when the new page commits (see arm); without one it starts now.
   // In test mode no hit reaches the server container, so there is nothing to follow there.
   const server = testMode ? null : await connectServer(rec, host).catch(() => null);
-  map[tabId] = { rec, origin: u.origin, host, armed: !(reload || clearCookies), ...(server ? { server } : {}) };
+  map[tabId] = { rec, origin: u.origin, host, armed: !(reload || clearCookies), ...(server ? { server } : {}), ...(gpc ? { gpc } : {}) };
   await setActive(map);
   if (clearCookies) await clearSite(u.origin);
   await snapshotCookies(rec, tabId, url);
@@ -615,7 +625,7 @@ async function stop(tabId) {
   }
   delete map[tabId];
   await setActive(map);
-  await setTestMode(tabId, null).catch(() => {});
+  await setRules(tabId).catch(() => {});
   const recording = await getRecording(a.rec);
   if (recording) await putRecording({ ...recording, stoppedAt: Date.now() });
   chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
@@ -641,7 +651,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // From the panel, an extension page: only those may start or stop a recording, never a web page's content script.
   if (!fromExtensionPage) return false;
   const run = async () => {
-    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: ["all", "ads"].includes(msg.testMode) ? msg.testMode : null });
+    if (msg.type === "start") return start(msg.tabId, msg.url, msg.providers, { reload: msg.reload !== false, clearCookies: msg.clearCookies === true, testMode: ["all", "ads"].includes(msg.testMode) ? msg.testMode : null, block: Array.isArray(msg.block) ? msg.block.map(String) : [], gpc: msg.gpc === true });
     // Start over: stop, then keep the recording in History or delete it, and optionally clear the site's cookies.
     if (msg.type === "reset") {
       const { rec } = await stop(msg.tabId);

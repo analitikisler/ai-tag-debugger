@@ -268,6 +268,7 @@ export function collect(session, journey, viewport) {
     cookieLog: session.cookieLog,
     cookieChanges: session.cookieChanges,
     cmp: session.cmp,
+    ...(session.tcfLog?.length ? { tcfLog: session.tcfLog } : {}),
     // Hits let through to the real accounts (block_hits false, or a live MCP audit): the reports say so.
     ...(session.opts.blockHits === false ? { live: true } : {}),
     containerLoads: session.containerLoads,

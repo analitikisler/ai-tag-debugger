@@ -7,6 +7,7 @@ import { redactBody, redactParams, redactPush, redactUrl, siteOf } from "../core
 import { splitRun } from "../core/frames.js";
 import { callersOf, containerOf, isContainerId } from "../core/containers.js";
 import { messages } from "../core/i18n.js";
+import { noteTcf } from "../core/tcf.js";
 import { GA4_PATTERN } from "./testmode.js";
 
 /** The same caps as AuditSession's LOG_LIMITS and body budget, so a long recording cannot grow without bound. */
@@ -60,7 +61,7 @@ function userDataOfPush(value, site) {
 /** The run's own words (the start step, the journey's goal and note) in a report language. */
 export const labelsFor = (lang) => {
   const m = messages(lang).extension;
-  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest, testPush: m.runTestPush };
+  return { start: m.stepStart, goal: m.runGoal, note: m.runNote, consentTest: m.runConsentTest, testPush: m.runTestPush, blocked: m.runBlocked };
 };
 
 /** Whose accounts a recording's hits reached: true, false, or "ga4" for a test mode that let only GA4's through. */
@@ -78,10 +79,11 @@ export const KINDS = ["step", "request", "status", "push", "load", "message", "c
 /**
  * The run for one recording.
  * @param {object[]} events the recording's events in the order they were stored ({ t, seq, kind, ... })
- * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, labels?: { start: string, goal: string, note: string, consentTest: string, testPush: string } }} info
+ * @param {{ site: string, startedAt?: number, providers?: string[] | null, testMode?: "all" | "ads" | null, blocked?: string[], labels?: { start: string, goal: string, note: string, consentTest: string, testPush: string, blocked: string } }} info
  *   providers: the platforms to check (src/parsers.js PROVIDERS keys), or null for every one seen. labels: the
  *   start step's name and the journey's goal and notes in the report's language (messages(lang).extension).
  *   testMode: the tab's tracking requests were answered in the browser (extension/lib/testmode.js); "ads": but GA4's.
+ *   blocked: platforms the tester had blocked in the tab.
  */
 export function buildRun(events, info) {
   const labels = { ...labelsFor("en"), ...info.labels };
@@ -95,6 +97,8 @@ export function buildRun(events, info) {
   const containersRunning = new Map();
   let readPages = false;
   const frameMessages = [];
+  const tcfLog = [];
+  let gpc = false; // the browser says Global Privacy Control is on
   const cookieLog = [];
   const cookieChanges = [];
   const pageErrors = [];
@@ -265,6 +269,8 @@ export function buildRun(events, info) {
         if (!containerPreloads.has(k)) containerPreloads.set(k, { id: c.id, host: c.host, step: current(), page: pagePath(topUrl) });
       }
       const st = steps[current()];
+      noteTcf(tcfLog, e.tcf, current());
+      gpc ||= e.gpc === true;
       const before = steps.slice(0, current()).map((x) => x.tagConsent).filter(Boolean).at(-1);
       if (e.tagConsent && JSON.stringify(e.tagConsent) !== JSON.stringify(st.tagConsent ?? before)) st.tagConsent = e.tagConsent;
       if (e.problem) st.pageProblem = e.problem;
@@ -287,7 +293,7 @@ export function buildRun(events, info) {
     viewport: "desktop",
     goal: labels.goal,
     completed: true,
-    note: [labels.note, steps.some((s) => s.consentTest) && labels.consentTest, steps.some((s) => s.testPush) && labels.testPush].filter(Boolean).join(" "),
+    note: [labels.note, steps.some((s) => s.consentTest) && labels.consentTest, steps.some((s) => s.testPush) && labels.testPush, info.blocked?.length && labels.blocked].filter(Boolean).join(" "),
     ...splitRun({ hits, containerLoads, dataLayerLog }),
     steps,
     consentStep: null,
@@ -304,6 +310,8 @@ export function buildRun(events, info) {
     ...(readPages ? { containersRunning: [...containersRunning].map(([id, step]) => ({ id, step })) } : {}),
     containerPreloads: [...containerPreloads.values()],
     frameMessages,
+    ...(tcfLog.length ? { tcfLog } : {}),
+    ...(gpc ? { gpc } : {}),
     network,
     providers: chosen ? [...chosen] : providers,
     skipped,

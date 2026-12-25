@@ -11,6 +11,7 @@ import { autoBlockPrivate, hostScope, isPrivateAddress, navigationError, private
 import { startEgressProxy } from "./egress.js";
 import { identityOf } from "./identity.js";
 import { detectCmpInPage } from "./cmp.js";
+import { noteTcf, tcfInPage } from "./tcf.js";
 import { callersOf, containerOf, containerVersion, isContainerId } from "./containers.js";
 import { frameInfo } from "./frames.js";
 import { containersInPage, googleConsentStateInPage, INIT_SCRIPT, pageProblemInPage } from "./page-hook.js";
@@ -500,6 +501,7 @@ export class AuditSession {
     this.cookieLog = []; // each cookie name and domain with the step it was first seen at (never values)
     this.cookieChanges = []; // { step, name, domain, change: added|changed|removed }, never values
     this.cookieHashes = new Map(); // domain|name|path -> { name, domain, hash of the value at the last step }, kept in memory only
+    this.tcfLog = []; // what the visitor allowed through the IAB framework, see src/tcf.js
     this.cmp = null; // the consent platform and its setup, from detectCmpInPage, with the step it was first seen at
     this.refusedScripts = new Map(); // step -> how many of the page's scripts were refused for coming back as HTML
     this.errors = [];
@@ -1253,14 +1255,16 @@ export class AuditSession {
    */
   async observe() {
     await this.trackCookies();
-    // Four reads of the same page that don't depend on each other, asked together: a page stuck in a script then costs
-    // one timeout, not four in a row.
-    const [cmp, problem, tagConsent, found] = await Promise.all([
+    // Five reads of the same page that don't depend on each other, asked together: a page stuck in a script then costs
+    // one timeout, not five in a row.
+    const [cmp, problem, tagConsent, found, tcf] = await Promise.all([
       this.cmp ? null : this.evaluateWithin(detectCmpInPage),
       this.evaluateWithin(pageProblemInPage),
       this.evaluateWithin(googleConsentStateInPage),
       this.evaluateWithin(containersInPage),
+      this.evaluateWithin(tcfInPage),
     ]);
+    noteTcf(this.tcfLog, tcf, this.currentStep);
     if (cmp) this.cmp = { ...cmp, step: this.currentStep };
     if (problem) {
       const refused = this.refusedScripts.get(this.currentStep) ?? 0;

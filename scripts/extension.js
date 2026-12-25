@@ -30,6 +30,7 @@ export const EXTENSION_ROOTS = [
   "src/page-hook.js",
   "src/glossary.js",
   "src/cmp.js",
+  "src/tcf.js",
 ];
 
 const IMPORT = /(?:^|\n)\s*(?:import|export)\s[^;]*?\sfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']/g;
