@@ -5,6 +5,7 @@ import { el, icon, button, copy, upper, when } from "../ui.js";
 import { PROVIDERS } from "../../core/parsers.js";
 import { stepNo, stepInfo } from "./common.js";
 import { ticketText } from "../../lib/ticket.js";
+import { AI_SERVICES, explanationFor } from "../../lib/ai.js";
 
 const SEVERITIES = ["broken", "risk", "warning", "info"];
 const firstSentence = (s) => String(s ?? "").match(/^.*?[.!?](?=\s|$)/s)?.[0] ?? String(s ?? "");
@@ -100,6 +101,44 @@ function diffCard() {
     r ? el("p", { class: "small", text: t.note }) : null);
 }
 
+/** A model's text: **bold** and `code` as the report shows them, everything else as plain text. */
+const rich = (text) => String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part) => (part.startsWith("**") && part.length > 4 ? el("b", { text: part.slice(2, -2) }) : part.startsWith("`") && part.length > 2 ? el("code", { text: part.slice(1, -1) }) : part));
+
+/** Explain with AI: the offer and what it would send, the wait, what went wrong, or the summary the model wrote. */
+function aiCard(a) {
+  const t = m().ai;
+  const x = state.recording.explained;
+  const asking = state.explain?.rec === state.rec ? state.explain : null;
+  const settings = () => { state.layer = { kind: "ai" }; render(); };
+  if (!x && !a.findings.some((f) => ["broken", "risk", "warning"].includes(f.severity))) return null;
+  if (asking?.stop) return el("section", { class: "ai", id: "ai", role: "status" }, el("div", { class: "row" }, el("span", { class: "wait" }, el("span", { class: "spinner" }), t.asking(AI_SERVICES[state.ai?.service]?.label ?? "")), button(t.stop, asking.stop, { cls: "linkbtn", id: "aiStop" })), el("p", { class: "small", text: t.wait }));
+  const service = state.ai ? AI_SERVICES[state.ai.service] : null;
+  const error = asking?.error ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: t.errors[asking.error.kind](AI_SERVICES[asking.error.service].label, asking.error.detail) })) : null;
+  const elsewhere = Boolean(state.explain?.stop); // one question at a time: another recording's is still open
+  const ask = (label) => button(label, () => actions.explain(), { cls: "btn", ico: "ai", id: "aiExplain", disabled: elsewhere });
+  const notice = service ? el("p", { class: "small" }, t.sends(service.label, service.host), " ", button(t.settings, settings, { cls: "linkbtn", id: "aiSettings" })) : el("p", { class: "small", text: t.offer });
+  if (!x) return el("section", { class: "ai", id: "ai" }, ask(t.explain), error, notice);
+  const also = x.summary.also_check;
+  return el("section", { class: "ai", id: "ai" },
+    el("div", { class: "row" }, el("b", { class: "wait" }, icon("ai"), t.summary), button(t.removeText, () => actions.removeExplanations(), { cls: "linkbtn", id: "aiForget" })),
+    x.summary.headline ? el("p", { class: "lead" }, rich(x.summary.headline)) : null,
+    x.summary.points.length ? el("ul", {}, x.summary.points.map((p) => el("li", {}, el("span", { class: `sevlab ${p.severity}`, text: upper(all().severity[p.severity]) }), " ", rich(p.text)))) : null,
+    also.length ? [el("h4", { text: t.also }), el("ul", {}, also.map((text) => el("li", {}, rich(text))))] : null,
+    el("p", { class: "small", text: t.by(x.name, x.model, when(x.at)) }),
+    ask(t.again), error, notice);
+}
+
+/** What the model said about one finding, marked as its words. */
+function aiLines(f) {
+  const t = m().ai;
+  const x = explanationFor(f, state.recording.explained);
+  if (!x) return null;
+  return el("div", { class: "ailines" }, el("div", { class: "aihead" }, icon("ai", "s"), t.short),
+    x.impact ? el("p", {}, rich(x.impact)) : null,
+    x.likely_cause ? el("p", {}, el("b", { text: `${t.cause} ` }), rich(x.likely_cause)) : null,
+    x.fix_steps.length ? el("ol", {}, x.fix_steps.map((s) => el("li", {}, rich(s)))) : null);
+}
+
 function findingCard(f, model, showFix) {
   const t = m().findings;
   const sev = all().severity;
@@ -122,6 +161,7 @@ function findingCard(f, model, showFix) {
     el("h4", { text: title }), rest ? el("p", { text: rest }) : null,
     gtmLines(f),
     fix ? el("div", { class: "fix" }, el("b", { text: t.fix }), ` ${fix}`) : null,
+    f.severity === "info" ? null : aiLines(f),
     f.severity === "info" ? null : button(t.copyTicket, ticket, { cls: "linkbtn muted ticket" }));
 }
 
@@ -161,6 +201,7 @@ export function findingsView(model) {
   const passList = state.passedOpen ? el("ul", { class: "passlist" }, passed.map((f) => el("li", { text: `✓ ${firstSentence(f.detail)}` }))) : null;
   return el("div", { class: "findings", role: "region", "aria-label": m().tabs.findings },
     verdictBlock(a, counts),
+    aiCard(a),
     diffCard(),
     list.map((f) => {
       // Info cards say what was seen; a fix (and the CLI's "re-run this journey") belongs to problems only.

@@ -246,12 +246,44 @@ try {
   assert.ok(result.pushes > 10, "dataLayer pushes are recorded without a GTM container");
   assert.ok(result.checks.includes("duplicate:add_to_cart"), "the demo shop's double add_to_cart is caught");
 
+  // Explain with AI, against a stand-in for the service: nothing goes out before a key is saved and the button pressed,
+  // the request holds no email address, and a failure and then the answer are shown.
+  const asked = [];
+  await panel.route("https://api.anthropic.com/**", (route) => {
+    asked.push({ headers: route.request().headers(), body: route.request().postDataJSON() });
+    if (asked.length === 1) return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { type: "authentication_error", message: "invalid x-api-key" } }) });
+    const data = JSON.parse(/<captured_data>\n([\s\S]*)\n<\/captured_data>/.exec(asked.at(-1).body.messages[0].content[0].text)[1]);
+    const answer = JSON.stringify({
+      summary: { headline: "`add_to_cart` is sent **2** times", points: [{ severity: "risk", text: "Cart numbers are doubled." }], also_check: ["The banner click"] },
+      explanations: data.findings.map((f) => ({ finding: f.index, impact: "Counts are too high.", likely_cause: `Two tags send \`${f.event}\`.`, fix_steps: ["Open Tag Manager", "Pause one tag"] })),
+    });
+    const events = [{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: answer } }, { type: "message_delta", delta: { stop_reason: "end_turn" } }, { type: "message_stop" }];
+    return route.fulfill({ contentType: "text/event-stream", body: events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("") });
+  });
+  await panel.click("#aiExplain");
+  await panel.waitForSelector("#aiKey");
+  await panel.click("#aiSave");
+  await panel.waitForSelector("text=Enter an API key.");
+  await panel.fill("#aiKey", "sk-ant-e2e");
+  await panel.click("#aiSave");
+  await panel.waitForSelector("#ai >> text=api.anthropic.com");
+  assert.equal(asked.length, 0, "nothing is sent by saving a key");
+  await panel.click("#aiExplain");
+  await panel.waitForSelector("#ai >> text=Claude refused the API key");
+  await panel.click("#aiExplain");
+  await panel.waitForSelector("#ai >> text=Cart numbers are doubled.");
+  assert.equal(asked[1].headers["x-api-key"], "sk-ant-e2e");
+  assert.ok(!JSON.stringify(asked[1].body).includes("jane@mail.example"), "no email address in the request");
+  assert.ok(await panel.locator(".find .ailines").count() > 0, "explanations sit in their findings");
+  assert.ok(!(await panel.innerText("#app")).includes("sk-ant-e2e"));
+
   const report = await context.newPage();
   await report.goto(`chrome-extension://${id}/report/report.html?rec=${encodeURIComponent(result.rec)}&lang=tr`);
   await report.waitForFunction(() => !document.getElementById("frame").hidden);
   const frame = report.frames().find((f) => f.url().endsWith("sandbox.html"));
   await frame.waitForSelector("text=localhost");
   assert.equal(await frame.evaluate(() => document.documentElement.lang), "tr");
+  assert.match(await frame.evaluate(() => document.body.textContent), /Pause one tag/, "the report has the explanations");
   // The sandbox's own policy applies on top of the report's, so it has to let the report's inlined fonts load too.
   const faces = await frame.evaluate(async () => (await Promise.all(["16px Gabarito", "16px 'Azeret Mono'"].map((f) => document.fonts.load(f)))).map((list) => list.map((x) => x.status)));
   assert.deepEqual(faces, [["loaded"], ["loaded"]], "the report's fonts load in the sandbox");

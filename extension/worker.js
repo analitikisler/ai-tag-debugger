@@ -17,6 +17,10 @@ import { blockRules, debugRule, gpcRule, isDebugRewrite, isLocalAnswer, rulesFor
 import { addMessages, freshen, parseMemo, previewLink, previewQuery, sessionOf, traceOf } from "./lib/sgtm.js";
 
 
+// Settings hold keys the person entered (a server's token, an AI service's key): only the extension's own pages read them,
+// never the scripts it puts into a website.
+chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });

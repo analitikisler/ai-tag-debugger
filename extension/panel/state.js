@@ -13,6 +13,8 @@ export const state = {
   dl: { search: "", hideGtm: true, showFired: true, open: new Set(), test: null },
   diff: null, // { rec, base, when, result | error }: the open recording compared with an earlier one
   findingsFilter: null, passedOpen: false, analysis: null, analysisError: false,
+  ai: null, // { service, model }: the AI service connected for explanations; its key stays in chrome.storage.local
+  explain: null, // { rec, stop } while a model is asked, { rec, error: { kind, detail } } after it failed
   history: { all: false, list: [], undo: null, error: null },
   layer: null, // { kind: "menu" | "reset" | "shortcuts" | "notSelected", ... }
   hints: {}, newKeys: new Set(), flash: null, pendingScroll: null,

@@ -1,5 +1,6 @@
 // The checks and the report for one recording, with the same functions src/audit.js calls for a CLI run: checkRun,
-// annotateFindings, planCheck, computeMetrics and renderHtml. No model is called; the findings are deterministic.
+// annotateFindings, planCheck, computeMetrics and renderHtml. No model is called; the findings are deterministic. An
+// explanation the person asked a model for (lib/ai.js) comes in as { ai, explain } and only adds text next to them.
 import { checkRun, planCheck, summarize, groupFindings } from "../core/checks.js";
 import { annotateFindings, slimContainer } from "../core/gtm.js";
 import { fromPublished, isListener, readPublished } from "../core/gtm-published.js";
@@ -79,13 +80,13 @@ export function analyze(run, { plan = null, gtm = null, lang = "en" } = {}) {
 }
 
 /** The report object renderHtml takes, for one recording. */
-export function reportOf(run, { plan = null, gtm = null, lang = "en", site, generatedAt = new Date() }) {
+export function reportOf(run, { plan = null, gtm = null, lang = "en", site, generatedAt = new Date(), ai = null, explain = null }) {
   const { findings, metrics, planCheck: check } = analyze(run, { plan, gtm, lang });
   const host = (() => { try { return new URL(site).hostname; } catch { return String(site); } })();
   return {
-    title: messages(lang).ui.title(host), site: host, ai: null,
+    title: messages(lang).ui.title(host), site: host, ai,
     generatedAt: generatedAt.toISOString().slice(0, 16).replace("T", " ") + " UTC",
-    findings, explained: null, runs: [run], plan: plan ?? { events: [] }, lang, branding: true,
+    findings, explained: explain?.(findings) ?? null, runs: [run], plan: plan ?? { events: [] }, lang, branding: true,
     against: null, planCheck: check, changes: null, planChanges: null, consentScenarios: null, brand: null, metrics, trend: null,
   };
 }
@@ -99,16 +100,16 @@ export function reportHtml(run, opts, { redacted = false } = {}) {
  * capture.json in the format src/audit.js writes, with user data redacted, so `aitd` can read it like one of its own.
  * config.source marks where it came from.
  */
-export function captureJson(run, { plan = null, lang = "en", site, extensionVersion }) {
+export function captureJson(run, { plan = null, lang = "en", site, extensionVersion, ai = null, explain = null }) {
   const safe = redactRun(run);
   const { findings, metrics } = analyze(safe, { plan, lang });
   return JSON.stringify({
     version: VERSION,
-    ai: null,
+    ai,
     config: { site, source: "extension", extension_version: extensionVersion, language: lang, plan: plan ?? undefined },
     runs: [safe],
     findings,
-    explained: null,
+    explained: explain?.(findings) ?? null,
     metrics,
   }, null, 2);
 }

@@ -880,3 +880,23 @@ table.gcdt td.granted { color: var(--granted); } table.gcdt td.denied { color: v
 .testpush.form p { margin: 8px 0 0; }
 .importhar { padding: 0 16px 14px; }
 .tcf { padding: 8px 12px; margin: 0; }
+
+/* Explain with AI: the offer and the summary under the verdict, and the model's lines in each finding. */
+.ai { padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-s); line-height: 17px; }
+.ai .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ai .wait { display: inline-flex; align-items: center; gap: 6px; }
+.ai p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.ai .lead { font-size: var(--fs-m); line-height: 18px; }
+.ai h4 { margin: 10px 0 2px; font: 600 var(--fs-s)/17px var(--font); }
+.ai ul { margin: 6px 0 0; padding-left: 16px; color: var(--fg-2); overflow-wrap: anywhere; }
+.ai li + li { margin-top: 4px; }
+.ai > .btn { margin-top: 8px; }
+.ai > .btn:first-child { margin-top: 0; }
+.ai code, .ailines code { font-family: var(--mono); font-size: .95em; }
+.ailines { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--info-tint); font-size: var(--fs-s); line-height: 17px; color: var(--fg-2); overflow-wrap: anywhere; }
+.ailines .aihead { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: var(--fs-xs); color: var(--info); }
+.ailines p { margin-top: 4px; }
+.ailines ol { margin: 4px 0 0; padding-left: 18px; }
+.sheet .bare { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font-size: var(--fs-s); }
+.sheet .input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); }
+.sheet .bare:focus-visible { box-shadow: none; }

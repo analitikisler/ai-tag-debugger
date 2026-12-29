@@ -3,12 +3,13 @@
 import { state, m, render, actions } from "../state.js";
 import { el, icon, button, favicon, day } from "../ui.js";
 import { previewUrl } from "../../lib/sgtm.js";
+import { AI_SERVICES } from "../../lib/ai.js";
 
 function trap(node) {
   // Focus stays inside a modal sheet: Tab from the last control goes to the first and back.
   node.addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
-    const f = [...node.querySelectorAll("button, input, [tabindex='0']")].filter((x) => !x.disabled);
+    const f = [...node.querySelectorAll("button, input, select, a[href], [tabindex='0']")].filter((x) => !x.disabled);
     if (!f.length) return;
     if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
@@ -33,6 +34,7 @@ export function menu() {
       item("moon", ob.theme, () => actions.setTheme(themes[(themes.indexOf(state.theme) + 1) % themes.length]), m().theme[state.theme]),
       item("eye-off", t.mask, () => actions.setMask(!state.mask), state.mask ? t.on : t.off),
       state.setup.host ? item("route", m().server.menu, () => { state.layer = { kind: "server" }; render(); }, state.serverUrl ? t.on : t.off) : null,
+      item("ai", m().ai.menu, () => { state.layer = { kind: "ai" }; render(); }, state.ai ? AI_SERVICES[state.ai.service].label : t.off),
       el("div", { class: "sep" }),
       item("keyboard", t.shortcuts, () => { state.layer = { kind: "shortcuts" }; render(); }, null, "?"),
       item("help", t.tour, () => actions.tourTo(0)),
@@ -124,4 +126,42 @@ export function serverSheet() {
       button(m().close, () => { state.layer = null; render(); }, { cls: "btn", id: "srvClose" }),
       button(t.save, () => connect(document.getElementById("srvUrl").value, document.getElementById("srvToken").value), { cls: "btn primary", id: "srvSave" }))));
   return [el("div", { class: "scrim", onclick: () => { state.layer = null; render(); } }), sheet];
+}
+
+/** Connect an AI service with the person's own key: what it is for, what would be sent, and where the key is kept. */
+export function aiSheet() {
+  const t = m().ai;
+  const close = () => { state.layer = null; render(); };
+  let service = state.ai?.service ?? "anthropic";
+  const saved = () => state.ai?.service === service;
+  const status = el("p", { class: "small", role: "alert", style: { minHeight: "16px", marginTop: "8px" } });
+  const field = (id, label, control) => el("label", { for: id, style: { display: "block", marginTop: "10px" } }, el("span", { class: "small", text: label }), el("div", { class: "input", style: { marginTop: "4px" } }, control));
+  const key = el("input", { id: "aiKey", class: "bare", type: "password", autocomplete: "off", spellcheck: "false" });
+  const model = el("input", { id: "aiModel", class: "bare", autocomplete: "off", spellcheck: "false", value: state.ai?.model ?? "" });
+  const link = el("a", { target: "_blank", rel: "noreferrer", class: "small", style: { color: "var(--accent)" } });
+  const sent = el("p", { class: "small", id: "aiSent", style: { marginTop: "10px" } });
+  const fill = () => {
+    const s = AI_SERVICES[service];
+    key.placeholder = saved() ? t.keySaved : "";
+    model.placeholder = s.model;
+    link.href = s.keys;
+    link.textContent = t.getKey(s.label);
+    sent.textContent = t.sends(s.label, s.host);
+  };
+  const pick = el("select", { id: "aiService", class: "bare", onchange: () => { service = pick.value; key.value = ""; model.value = saved() ? state.ai.model : ""; status.textContent = ""; fill(); } },
+    Object.entries(AI_SERVICES).map(([id, s]) => el("option", { value: id, selected: id === service }, s.label === s.maker ? s.label : `${s.label} (${s.maker})`)));
+  fill();
+  const sheet = trap(el("form", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "aiTitle", onsubmit: async (e) => {
+    e.preventDefault();
+    if (await actions.aiSave({ service, key: key.value, model: model.value })) close(); else { status.textContent = t.keyMissing; key.focus(); }
+  } },
+    el("h2", { class: "h2", id: "aiTitle", text: t.title }),
+    el("p", { class: "p", style: { fontSize: "var(--fs-s)" }, text: t.body }),
+    field("aiService", t.service, pick), field("aiKey", t.key, key), link, field("aiModel", t.model, model),
+    sent, el("p", { class: "small", style: { marginTop: "6px" }, text: t.kept }), status,
+    el("div", { class: "acts" },
+      state.ai ? button(t.remove, async () => { await actions.aiRemove(); close(); }, { cls: "btn", id: "aiRemove" }) : null,
+      button(m().close, close, { cls: "btn", id: "aiClose" }),
+      button(t.save, null, { cls: "btn primary", id: "aiSave", type: "submit" }))));
+  return [el("div", { class: "scrim", onclick: close }), sheet];
 }

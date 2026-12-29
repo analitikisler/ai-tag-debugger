@@ -12,6 +12,7 @@ import { buildModel, OFFERED } from "./model.js";
 import { containerScriptsInPage, platformsInPage } from "./detect.js";
 import { renderCsv } from "../core/csv.js";
 import { harJson, readHar } from "../lib/har.js";
+import { AI_SERVICES, AiError, askModel, explainRecording, explainedOpts } from "../lib/ai.js";
 import { state, m, setRender, actions, load, save } from "./state.js";
 import { $, el, icon, button, clock, hostOf, isWeb, send, download, when, favicon, announceNew, closeTip, toast, coachMark } from "./ui.js";
 import { onboardingView, SITES } from "./views/onboarding.js";
@@ -21,7 +22,7 @@ import { dataLayerToolbar, dataLayerList, visiblePushes } from "./views/datalaye
 import { consentView, consentDot } from "./views/consent.js";
 import { findingsView, findingCards, coverageOf } from "./views/findings.js";
 import { historyView } from "./views/history.js";
-import { menu, resetSheet, serverSheet, shortcutsSheet, notWebView } from "./views/layers.js";
+import { aiSheet, menu, resetSheet, serverSheet, shortcutsSheet, notWebView } from "./views/layers.js";
 import { installKeys } from "./keys.js";
 
 const TABS = ["events", "dataLayer", "consent", "findings", "history"];
@@ -362,10 +363,11 @@ function renderLayers(mdl) {
   else if (l.kind === "reset") nodes = resetSheet();
   else if (l.kind === "shortcuts") nodes = shortcutsSheet();
   else if (l.kind === "server") nodes = serverSheet();
+  else if (l.kind === "ai") nodes = aiSheet();
   else if (l.kind === "notSelected") nodes = [el("div", { class: "scrim", style: { background: "transparent" }, onclick: () => { state.layer = null; render(); } }), notSelectedPopover(mdl)];
   const wrap = el("div", { class: "layer" }, nodes);
   $("app").append(wrap);
-  wrap.querySelector(l.kind === "reset" ? "#resetGo" : l.kind === "server" ? "#srvUrl" : ".mi, .sheet button, .popover button")?.focus();
+  wrap.querySelector(l.kind === "reset" ? "#resetGo" : l.kind === "server" ? "#srvUrl" : l.kind === "ai" ? "#aiKey" : ".mi, .sheet button, .popover button")?.focus();
 }
 
 /** The focused control, so a render that rebuilds it can put the focus back where it was. */
@@ -495,7 +497,7 @@ function runAnalysis() {
       };
       // The report tab and History read the verdict from the recording.
       if (r.stoppedAt) {
-        state.recording = { ...r, summary };
+        state.recording = { ...state.recording, summary };
         putRecording(state.recording).then(() => listRecordings()).then((list) => { state.history.list = list; render(); }).catch(() => {});
       }
     } catch (err) {
@@ -537,6 +539,64 @@ Object.assign(actions, {
     await send({ type: "serverRemove", host: state.setup.host });
     state.serverUrl = null;
     state.serverKind = null;
+    render();
+  },
+
+  /** Keeps the AI service, its key and model in this browser. An empty key keeps the one saved for the same service. */
+  async aiSave({ service, key, model }) {
+    const { ai } = await load("ai");
+    const kept = key.trim() || (ai?.service === service ? ai.key : "");
+    if (!kept) return false;
+    await save({ ai: { service, key: kept, model: model.trim() } });
+    state.ai = { service, model: model.trim() };
+    if (state.explain?.error) state.explain = null;
+    render();
+    return true;
+  },
+  async aiRemove() {
+    state.explain?.stop?.();
+    await chrome.storage.local.remove("ai").catch(() => {});
+    state.ai = null;
+    state.explain = null;
+    render();
+  },
+  /** Asks the connected model about the open recording's findings, and keeps the answer with the recording. */
+  async explain() {
+    const a = state.analysis?.result;
+    if (!a || state.explain?.stop) return;
+    const { ai } = await load("ai");
+    if (!ai?.key || !AI_SERVICES[ai.service]) { state.layer = { kind: "ai" }; return render(); }
+    const rec = state.rec;
+    const { plan, gtm } = state.recording;
+    const lang = state.lang;
+    const abort = new AbortController();
+    const mine = { rec, stop: () => { abort.abort(); if (state.explain === mine) state.explain = null; render(); } };
+    state.explain = mine;
+    render();
+    try {
+      const said = await explainRecording(a.run, { plan: plan?.plan ?? null, gtm: containerOf(gtm, lang), lang, ask: (request) => askModel({ ...ai, signal: abort.signal }, request) });
+      // The recording may have been closed or deleted while the model was thinking.
+      const saved = await getRecording(rec);
+      if (abort.signal.aborted) return;
+      if (said && saved) {
+        const service = AI_SERVICES[ai.service];
+        const explained = { ...said, name: service.label, model: ai.model || service.model, at: Date.now() };
+        await putRecording({ ...saved, explained });
+        if (state.rec === rec) state.recording = { ...state.recording, explained };
+      }
+      if (state.explain === mine) state.explain = null;
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      if (!(err instanceof AiError)) console.error(err);
+      if (state.explain === mine) state.explain = { rec, error: { kind: err instanceof AiError ? err.kind : "other", detail: err.detail ?? "", service: ai.service } };
+    }
+    render();
+  },
+  async removeExplanations() {
+    const { explained, ...rest } = state.recording;
+    if (!explained) return;
+    state.recording = rest;
+    await putRecording(rest);
     render();
   },
 
@@ -822,14 +882,14 @@ Object.assign(actions, {
   exportHtml() {
     const a = state.analysis?.result;
     if (!a) return;
-    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, gtm: containerOf(state.recording.gtm, state.lang), lang: state.lang, site: state.recording.site }, { redacted: true }), "text/html");
+    download(`aitd-${state.rec.replace(/[^\w.-]+/g, "_")}-report.html`, reportHtml(a.run, { plan: state.recording.plan?.plan ?? null, gtm: containerOf(state.recording.gtm, state.lang), lang: state.lang, site: state.recording.site, ...explainedOpts(state.recording.explained) }, { redacted: true }), "text/html");
   },
   async exportJson(id = state.rec) {
     const r = id === state.rec ? state.recording : await getRecording(id);
     if (!r) return;
     const events = id === state.rec ? state.events : await getEvents(id);
     const run = buildRun(events, { site: r.site, startedAt: r.startedAt, providers: r.providers ?? null, testMode: r.testMode, blocked: r.blocked, imported: r.imported, labels: labelsFor(state.lang) });
-    download(`aitd-${id.replace(/[^\w.-]+/g, "_")}-capture.json`, captureJson(run, { plan: r.plan?.plan ?? null, lang: state.lang, site: r.site, extensionVersion: chrome.runtime.getManifest().version }), "application/json");
+    download(`aitd-${id.replace(/[^\w.-]+/g, "_")}-capture.json`, captureJson(run, { plan: r.plan?.plan ?? null, lang: state.lang, site: r.site, extensionVersion: chrome.runtime.getManifest().version, ...explainedOpts(r.explained) }), "application/json");
   },
   exportCsv() {
     const a = state.analysis?.result;
@@ -933,7 +993,8 @@ setInterval(() => { if (state.live && state.view === "events" && !model().rows.l
 
 // ---------- start ----------
 
-const stored = await load(["lang", "theme", "mask", "onboarded", "detailView", "groupsOpen", "hints", "order"]);
+const stored = await load(["lang", "theme", "mask", "onboarded", "detailView", "groupsOpen", "hints", "order", "ai"]);
+if (stored.ai?.key && AI_SERVICES[stored.ai.service]) state.ai = { service: stored.ai.service, model: stored.ai.model ?? "" };
 state.order = stored.order === "newest" ? "newest" : "oldest";
 state.lang = stored.lang && LANGUAGES[stored.lang] ? stored.lang : chrome.i18n.getUILanguage().toLowerCase().startsWith("tr") ? "tr" : "en";
 state.theme = ["light", "dark"].includes(stored.theme) ? stored.theme : "system";
