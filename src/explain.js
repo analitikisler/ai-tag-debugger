@@ -21,6 +21,8 @@ Then write the summary:
 - points: the main problems, most important first, each one sentence with its severity;
 - also_check: things you can see in the captured hits that the findings list does not cover (for example a conversion that fires on page load, or a cookie banner click counted as a conversion). Only include what the captured data shows; leave the list empty otherwise.
 
+The hits and the plan hold only the platforms in platforms_checked. The ones in platforms_seen_but_not_checked did send data, which was left out because the user chose not to check them: never call a platform missing or not set up because it has no hits here.
+
 Formatting: in the headline, points, also_check, impact, likely_cause and fix_steps, wrap numbers and counts in double asterisks (for example sent **2** times, at **+70.4s**) and event, parameter, tag and trigger names in backticks (for example \`begin_checkout\`). Use no other formatting: no headings, lists, links or HTML.`;
 
 const EXPLAIN_SCHEMA = {
@@ -79,14 +81,24 @@ function hitsByStep(run, detail = "full") {
   });
 }
 
+/**
+ * The plan without the events of platforms no run checked. Their hits are left out of the capture, so next to the full
+ * plan they read as missing tags, and a model says so.
+ */
+function checkedPlan(plan, runs) {
+  if (!Array.isArray(plan?.events) || !runs.length || runs.some((r) => !r.providers)) return plan;
+  const checked = new Set(runs.flatMap((r) => r.providers));
+  return { ...plan, events: plan.events.filter((e) => checked.has(String(e.platform ?? "").toLowerCase())) };
+}
+
 /** The audit data for the explain call as JSON text, with the hits in as much detail as fits EXPLAIN_MAX_CHARS, and that level. */
 export function explainInput({ findings, plan, runs }) {
   let text;
   for (const detail of ["full", "names", "counts"]) {
     text = JSON.stringify({
       findings,
-      measurement_plan: plan,
-      journeys: runs.map((r) => ({ journey: r.journeyId, viewport: r.viewport, completed: r.completed, note: r.note, steps: hitsByStep(r, detail), page_errors: r.pageErrors?.slice(0, PAGE_ERRORS_SENT) })),
+      measurement_plan: checkedPlan(plan, runs),
+      journeys: runs.map((r) => ({ journey: r.journeyId, viewport: r.viewport, completed: r.completed, note: r.note, platforms_checked: r.providers, platforms_seen_but_not_checked: [...new Set(Object.values(r.skipped ?? {}).flatMap((counts) => Object.keys(counts)))], steps: hitsByStep(r, detail), page_errors: r.pageErrors?.slice(0, PAGE_ERRORS_SENT) })),
     }, null, 1);
     if (text.length <= EXPLAIN_MAX_CHARS || detail === "counts") return { text, detail };
   }

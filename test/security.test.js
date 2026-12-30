@@ -490,6 +490,15 @@ test("the explain call sends the hits whole only while they fit, then their name
   assert.deepEqual(JSON.parse(counts.text).journeys[0].steps[0], { step: "step 0", hit_count: 60 });
 });
 
+test("the explain call leaves out the planned events of platforms nobody checked, and names the ones that sent data", () => {
+  const plan = { events: [{ name: "purchase", platform: "GA4" }, { name: "Purchase", platform: "meta" }] };
+  const run = { journeyId: "j", viewport: "desktop", completed: true, steps: [], hits: [] };
+  const sent = JSON.parse(explainInput({ findings: [], plan, runs: [{ ...run, providers: ["ga4"], skipped: { 1: { meta: 3 }, 4: { meta: 1, tiktok: 2 } } }] }).text);
+  assert.deepEqual(sent.measurement_plan.events.map((e) => e.platform), ["GA4"]);
+  assert.deepEqual(sent.journeys[0].platforms_seen_but_not_checked, ["meta", "tiktok"]);
+  assert.equal(JSON.parse(explainInput({ findings: [], plan, runs: [run] }).text).measurement_plan.events.length, 2, "a run that does not say what it checked keeps the plan");
+});
+
 test("an audit of a public site closes the tool's own network to its pages, and one of a local site does not", async () => {
   const lookups = { "shop.example": false, "pay.example": false, "staging.internal": true };
   const isPrivate = async (host) => lookups[host];
