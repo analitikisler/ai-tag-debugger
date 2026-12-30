@@ -2,6 +2,7 @@
 // else. The CLI uses the official SDKs (src/providers.js); an extension without a build step cannot load those, so the
 // requests are written out here, with the same models by default.
 import { explainRequest, explanationsFrom } from "../core/explain.js";
+import { usableModels } from "../core/models.js";
 import { groupFindings } from "../core/checks.js";
 import { SEVERITIES } from "../core/report-shared.js";
 import { analyze } from "./analyze.js";
@@ -154,41 +155,10 @@ async function call(service, url, init, read, { send, signal, ms }) {
 
 // ---------- the models to choose from ----------
 
-// The services list everything a key can reach, and only Anthropic says what a model can do. So the ones known not to
-// answer this request are left out by name, and a name nobody has heard of yet stays in.
-const NOT_GEMINI = /image|banana|tts|transcribe|lyria|robotics|computer-use|embedding|live|audio|omni|antigravity|deep-research|customtools|^aqa/;
-const NOT_OPENAI = /^(gpt-3|gpt-4($|-)|o1-(mini|preview)|text-|davinci|babbage|dall-e|sora|whisper|tts)|audio|realtime|image|transcribe|tts|search|instruct|codex|embedding|moderation|deep-research|computer-use|-pro($|-)|chat-latest|^chatgpt/;
-const DATED = /-\d{4}-\d{2}-\d{2}$/;
-/** "gemini-3.8-flash" → 3.8. Google gives no release date, so the newest is the highest number. */
-const versionOf = (id) => Number(/-(\d+(?:\.\d+)?)(?=-|$)/.exec(id)?.[1] ?? 0);
-/** Aliases that follow the newest release first, then Gemini by number, then the rest (Gemma). */
-const geminiRank = (id) => (id.endsWith("-latest") ? 2 : id.startsWith("gemini") ? 1 : 0);
-
 const LISTS = {
-  anthropic: (key) => ({
-    url: "/v1/models?limit=1000",
-    headers: { "x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" },
-    // A model that cannot write as much as the request allows for refuses it.
-    pick: (reply) => list(reply.data).filter((x) => x.capabilities?.structured_outputs?.supported !== false && (x.max_tokens ?? Infinity) >= 64000)
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map((x) => ({ id: x.id, label: x.display_name || x.id })),
-  }),
-  openai: (key) => ({
-    url: "/v1/models",
-    headers: { authorization: `Bearer ${key}` },
-    pick(reply) {
-      const all = list(reply.data).filter((x) => !NOT_OPENAI.test(x.id));
-      const ids = new Set(all.map((x) => x.id));
-      // A dated copy of a model that is listed without its date would only be the same name twice.
-      return all.filter((x) => !(DATED.test(x.id) && ids.has(x.id.replace(DATED, "")))).sort((a, b) => b.created - a.created).map((x) => ({ id: x.id, label: x.id }));
-    },
-  }),
-  gemini: (key) => ({
-    url: "/v1beta/models?pageSize=1000",
-    headers: { "x-goog-api-key": key },
-    pick: (reply) => list(reply.models).filter((x) => list(x.supportedGenerationMethods).includes("generateContent")).map((x) => ({ id: x.name.replace(/^models\//, ""), label: x.displayName }))
-      .filter((x) => !NOT_GEMINI.test(x.id))
-      .sort((a, b) => geminiRank(b.id) - geminiRank(a.id) || versionOf(b.id) - versionOf(a.id) || a.id.localeCompare(b.id)).map((x) => ({ id: x.id, label: x.label || x.id })),
-  }),
+  anthropic: (key) => ({ url: "/v1/models?limit=1000", headers: { "x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" }, field: "data" }),
+  openai: (key) => ({ url: "/v1/models", headers: { authorization: `Bearer ${key}` }, field: "data" }),
+  gemini: (key) => ({ url: "/v1beta/models?pageSize=1000", headers: { "x-goog-api-key": key }, field: "models" }),
 };
 
 /**
@@ -197,8 +167,8 @@ const LISTS = {
  * @param {{ service: keyof typeof AI_SERVICES, key: string, fetch?: typeof fetch }} settings
  */
 export async function listModels({ service, key, fetch: send = (...args) => fetch(...args) }) {
-  const { url, headers, pick } = LISTS[service](key);
-  return call(service, url, { method: "GET", headers }, async (response) => pick(await response.json()), { send, ms: 20_000 });
+  const { url, headers, field } = LISTS[service](key);
+  return call(service, url, { method: "GET", headers }, async (response) => usableModels(service, (await response.json())[field]), { send, ms: 20_000 });
 }
 
 // ---------- the recording's findings ----------

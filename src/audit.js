@@ -193,7 +193,9 @@ export async function runAudit(opts) {
     }
   }
 
-  const provider = useAi ? await createProvider({ name: opts.provider ?? config.provider, model: opts.model ?? config.model, baseUrl: opts.baseUrl ?? config.base_url, log }) : null;
+  // The config's model and address belong to the config's provider: with another one named for this run, they would be asked of the wrong service.
+  const ai = opts.provider && config.provider && opts.provider !== config.provider ? {} : config;
+  const provider = useAi ? await createProvider({ name: opts.provider ?? config.provider, model: opts.model ?? ai.model, baseUrl: opts.baseUrl ?? ai.base_url, log }) : null;
   if (provider) log(`${t.using(provider.name, provider.model, provider.via)}${alsoSet(provider.key)}`);
 
   if (opts.saveSite) await mkdir(opts.saveSite, { recursive: true });

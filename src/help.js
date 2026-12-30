@@ -13,6 +13,7 @@ Commands:
   run      Audit what a site actually sends, and compare it to a plan
   replay   Re-check saved sites offline, without AI
   mcp      Start the MCP server for Claude, ChatGPT and other chat apps
+  models   List the AI models your key can use right now
   login    Log in to a site by hand once and save the session for runs to start from
   doctor   Check that Node, Chromium, an AI key and the data folder are ready
   history  Show how a site's saved runs trend: counts, open problems, flapping, journeys
@@ -49,7 +50,7 @@ Options:
   --baseline <file>    Known findings to accept; they don't count toward --fail-on
   --update-baseline    Write the baseline file after the run (creates it)
 
-AI:  --provider <name>   --model <id|cheap>   (default: whichever API key is set)
+AI:  --provider <name>   --model <id|cheap>   (default: whichever API key is set; "aitd models" lists them)
 
 Advanced:
   --max-steps <n>   --platforms <list>   --viewport <name>   --concurrency <n>   --data-dir <dir>
@@ -111,6 +112,7 @@ Advanced:
                             does for a site that is itself local or private)
   --allow-live              Over HTTP, let start_audit send live (tracking requests reach the real accounts)
   --allow-plan              Over HTTP, offer make_plan (it spends the AI provider key set on this computer)
+  --provider <name>    --model <id|cheap>   The AI make_plan and run_audit use (default: whichever API key is set)
   --reports <dir>      Where finished audits write reports (default: ~/ai-tag-debugger-reports)
   --data-dir <dir>     Where saved plans, runs and login sessions are read and plans are saved (default: aitd)
   --public-url <url>   The HTTPS address of your tunnel or host, so audits can link to reports`;
@@ -133,6 +135,19 @@ Options:
   --allow-host <host>  Another host the login passes through, such as a single sign-on page (repeatable)
   --allow-private-network   Let a public site's pages reach localhost and private addresses
   --data-dir <dir>     The folder plans and runs are saved in (default: aitd)`;
+
+const MODELS = `Usage: aitd models [--provider <name>] [--base-url <url>]
+
+List the AI models your key can use right now, newest first. The list comes from the provider
+each time, so new models are in it without an update. Only the key is sent. Image, voice and
+other models that cannot do this work are left out. Needs an AI key
+(${AI_KEY_HELP}).
+
+Options:
+  --provider <name>    anthropic, openai, gemini, vercel or openai-compatible (default: whichever API key is set)
+  --base-url <url>     The address of an OpenAI-compatible API
+
+Use one with: aitd run --model <id>, aitd plan --model <id> or aitd mcp --model <id>`;
 
 const DOCTOR = `Usage: aitd doctor [--site <url>] [--data-dir <dir>]
 
@@ -158,10 +173,10 @@ Options:
   --lang <code>        Language of the lines: ${Object.keys(LANGUAGES).join(" or ")}
   --data-dir <dir>     The folder plans and runs are saved in (default: aitd)`;
 
-const HELP = { run: RUN, plan: PLAN, replay: REPLAY, mcp: MCP, login: LOGIN, doctor: DOCTOR, history: HISTORY };
+const HELP = { run: RUN, plan: PLAN, replay: REPLAY, mcp: MCP, models: MODELS, login: LOGIN, doctor: DOCTOR, history: HISTORY };
 
 /** Help text for a command, or the top-level help when the command is unknown or missing. */
 export function helpText(command) {
   // The main help ends with which AI a run would use, so a mix of exported keys is never a surprise.
-  return HELP[command] ?? `${MAIN}\n\n${aiStatus()}`;
+  return HELP[command] ?? `${MAIN}\n${aiStatus()}`;
 }

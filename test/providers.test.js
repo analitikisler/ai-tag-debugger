@@ -4,7 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { runJourney } from "../src/agent.js";
-import { createProvider, resolveProviderName, gatewayOptions, aiStatus } from "../src/providers.js";
+import { createProvider, resolveProviderName, gatewayOptions, aiStatus, listModels, modelLines } from "../src/providers.js";
 
 const PORT = await freePort();
 let server;
@@ -206,4 +206,26 @@ test("--model cheap with an openai-compatible API uses the configured model, nev
   assert.equal((await createProvider({ model: "cheap" }, env)).model, "llama3");
   assert.equal(aiStatus({ model: "cheap" }, env), "AI: openai-compatible (llama3)");
   await assert.rejects(createProvider({ model: "cheap" }, { OPENAI_COMPATIBLE_BASE_URL: "http://x/v1" }), /needs a model id/);
+});
+
+test("listModels asks the provider itself and keeps the models a run can use", async () => {
+  const pages = (rows, seen) => ({ models: { list: async (...args) => (seen.push(args), (async function* () { yield* rows; })()) } });
+  const seen = [];
+  const can = (effort) => ({ structured_outputs: { supported: true }, effort: { supported: effort } });
+  const claude = await listModels({ name: "anthropic", client: pages([
+    { id: "claude-a", display_name: "Claude A", created_at: "2026-01-01T00:00:00Z", max_tokens: 64000, capabilities: can(true) },
+    { id: "claude-b", display_name: "Claude B", created_at: "2027-01-01T00:00:00Z", max_tokens: 64000, capabilities: can(true) },
+    { id: "claude-no-effort", display_name: "Claude C", created_at: "2027-01-01T00:00:00Z", max_tokens: 64000, capabilities: can(false) },
+  ], seen) }, {});
+  assert.deepEqual(claude.models.map((m) => m.id), ["claude-b", "claude-a"], "newest first, and none that refuses an effort");
+  assert.equal(seen[0][0].limit, 1000);
+  const openai = await listModels({ name: "openai", client: pages([{ id: "gpt-4o", created: 1 }, { id: "gpt-9-new", created: 3 }, { id: "gpt-image-2", created: 4 }], seen) }, {});
+  assert.deepEqual(openai.models.map((m) => m.id), ["gpt-9-new"]);
+  const gemini = await listModels({ name: "gemini", client: pages([{ name: "models/gemini-pro-latest", displayName: "Gemini Pro Latest", supportedActions: ["generateContent"] }, { name: "models/gemini-4-live", supportedActions: ["bidiGenerateContent"] }], seen) }, {});
+  assert.deepEqual(gemini.models, [{ id: "gemini-pro-latest", label: "Gemini Pro Latest" }]);
+  assert.match(modelLines(gemini).join("\n"), /gemini-pro-latest {2}Gemini Pro Latest {2}\(used unless you name another\)[\s\S]*"cheap" stands for gemini-flash-latest/);
+  const vercel = await listModels({ name: "vercel", client: pages([{ id: "a/chat", type: "language" }, { id: "a/embed", type: "embedding" }], seen) }, {});
+  assert.deepEqual(vercel.models.map((m) => m.id), ["a/chat"]);
+  await assert.rejects(listModels({ name: "cloudflare", client: {} }, {}), /does not list its models/);
+  await assert.rejects(listModels({}, {}), { code: "NO_API_KEY" });
 });

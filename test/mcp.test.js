@@ -35,7 +35,7 @@ const refIn = (text, pattern) => Number(text.split("\n").find((l) => /^\[\d+\]/.
 test("a chat app can drive an audit through the MCP tools", async () => {
   const reportsDir = await mkdtemp(path.join(tmpdir(), "atd-"));
   const { client, call } = await connect({ allowFiles: true, reportsDir });
-  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["start_audit", "browser_action", "get_page", "get_hit", "get_step", "get_containers", "get_widgets", "get_report", "consent_matrix", "finish_audit", "make_plan", "what_changed", "run_audit"]);
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["start_audit", "browser_action", "get_page", "get_hit", "get_step", "get_containers", "get_widgets", "get_report", "consent_matrix", "finish_audit", "list_models", "make_plan", "what_changed", "run_audit"]);
 
   let page = await call("start_audit", { site: `http://localhost:${PORT}/`, journey: "browse" });
   const id = page.match(/audit_id: (\w+)/)[1];
@@ -239,6 +239,69 @@ test("make_plan without a key tells the chat app how to go on, in its own terms"
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
   }
+});
+
+/** Runs fn with only an OpenAI-compatible API set up, on this computer, that lists two models and refuses to answer as any. */
+async function withAiApi(fn) {
+  const vars = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_GATEWAY_API_KEY", "CLOUDFLARE_API_TOKEN", "OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_MODEL"];
+  const saved = Object.fromEntries(vars.map((k) => [k, process.env[k]]));
+  vars.forEach((k) => delete process.env[k]);
+  const asked = [];
+  const api = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => {
+      if (req.method === "POST") asked.push(JSON.parse(body).model);
+      res.writeHead(req.method === "POST" ? 404 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.method === "POST" ? { error: { message: "no such model" } } : { object: "list", data: [{ id: "small-1" }, { id: "big-2" }] }));
+    });
+  });
+  await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
+  process.env.OPENAI_COMPATIBLE_BASE_URL = `http://127.0.0.1:${api.address().port}/v1`;
+  try {
+    await fn(asked);
+  } finally {
+    api.close();
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+}
+
+test("a local server lists the models the key can use, and make_plan takes one", async () => {
+  await withAiApi(async (asked) => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "atd-"));
+    const { client, call } = await connect({ allowFiles: true, reportsDir: tmpdir(), dataDir, ai: { model: "small-1" } });
+    const listed = await call("list_models", {});
+    assert.match(listed, /openai-compatible\): 2 models/);
+    assert.match(listed, /small-1 .*used unless you name another/);
+    assert.match(listed, /big-2/);
+    const site = `http://localhost:${PORT}/`;
+    const refused = await call("make_plan", { site, model: "big-2" });
+    assert.match(refused, /no such model.*Call list_models/);
+    await call("make_plan", { site });
+    assert.deepEqual([...new Set(asked)], ["big-2", "small-1"], "the call's model, then the server's own");
+    const odd = await client.callTool({ name: "make_plan", arguments: { site, model: "../files" } });
+    assert.equal(odd.isError, true);
+    assert.equal(asked.includes("../files"), false);
+  });
+});
+
+test("run_audit browses with the model it is given, and still replays without one", async () => {
+  await withAiApi(async (asked) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "atd-"));
+    const config = path.join(dir, "config.json");
+    await writeFile(config, JSON.stringify({ site: `http://localhost:${PORT}/`, model: "small-1", journeys: [{ id: "look", goal: "Look at the home page.", max_steps: 1, script: [{ action: "wait", reason: "Look" }] }] }));
+    const { call } = await connect({ allowFiles: true, reportsDir: dir, dataDir: dir });
+    await call("run_audit", { config });
+    assert.deepEqual(asked, [], "no model is asked in a replay");
+    await call("run_audit", { config, model: "big-2" });
+    assert.ok(asked.length && asked.every((m) => m === "big-2"), `asked ${asked}`);
+  });
+});
+
+test("over HTTP the model stays the owner's choice, since it is their key that pays", async () => {
+  const { client } = await connect({ allowFiles: false, allowPlan: true, blockPrivate: true, reportsDir: tmpdir(), dataDir: tmpdir() });
+  const { tools } = await client.listTools();
+  assert.ok(!tools.some((t) => t.name === "list_models"));
+  assert.deepEqual(Object.keys(tools.find((t) => t.name === "make_plan").inputSchema.properties), ["site", "topic"]);
 });
 
 test("a step result keeps page addresses and consent commands whole and lists the calls it read no event from", () => {

@@ -8,6 +8,8 @@
 //   json({ system, texts, schema }) -> { value } or { error }
 // Tools use one neutral shape: { name, description, schema } where schema is JSON Schema.
 
+import { usableModels } from "./models.js";
+
 export const PROVIDERS = {
   // cheapModel is what `--model cheap` picks: a small, inexpensive model for routine CI runs.
   anthropic: { label: "Anthropic (Claude)", env: "ANTHROPIC_API_KEY", defaultModel: "claude-opus-5-5", cheapModel: "claude-haiku-5-5" },
@@ -171,6 +173,44 @@ export async function withRetry(fn, { attempts = MODEL_ATTEMPTS, baseDelayMs = R
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** How long a service may take to list its models. */
+const LIST_TIMEOUT_MS = 20_000;
+
+/**
+ * The models the key set on this computer can use right now, newest first, from the provider itself.
+ * @param {{ name?: string, model?: string, baseUrl?: string, client?: any }} opts as for createProvider
+ * @returns {Promise<{ provider: string, label: string, model: string | null, cheap: string | null, models: { id: string, label: string }[] }>}
+ *   model: the one used when none is named. cheap: what "cheap" stands for.
+ */
+export async function listModels(opts = {}, env = process.env) {
+  // An openai-compatible API has to be named a model before it is asked anything; the list is how one is found.
+  const provider = await createProvider(opts, env).catch((err) => {
+    if (/needs a model id/.test(err.message)) return createProvider({ ...opts, model: "none" }, env);
+    throw err;
+  });
+  const { key: name, client } = provider;
+  // Cloudflare's OpenAI-compatible address has no model list.
+  if (name === "cloudflare") throw new Error("Cloudflare Workers AI does not list its models here. Pick one with function calling from https://developers.cloudflare.com/workers-ai/models/ and pass its ID.");
+  const page = name === "gemini"
+    ? await client.models.list({ config: { pageSize: 1000, httpOptions: { timeout: LIST_TIMEOUT_MS } } })
+    : await client.models.list(name === "anthropic" ? { limit: 1000 } : undefined, { timeout: LIST_TIMEOUT_MS, maxRetries: 1 });
+  const listed = [];
+  for await (const model of page) listed.push(model);
+  const usual = name === "openai-compatible" ? compatibleModel(opts.model, env) : pickModel(name, opts.model);
+  return { provider: name, label: PROVIDERS[name].label, model: usual ?? null, cheap: PROVIDERS[name].cheapModel ?? null, models: usableModels(name, listed, { effort: name === "anthropic" || name === "openai" }) };
+}
+
+/** The list as lines of text: the CLI prints them, and the MCP server returns them. */
+export function modelLines({ provider, label, model, cheap, models }) {
+  return [
+    `${label} (${provider}): ${models.length} models this key can see, newest first.`,
+    ...models.map((x) => `  ${x.id}${x.label === x.id ? "" : `  ${x.label}`}${x.id === model ? "  (used unless you name another)" : ""}`),
+    // An alias, or a model the list does not have, is still what a run would use.
+    ...(model && !models.some((x) => x.id === model) ? [`Used unless you name another: ${model}`] : []),
+    ...(cheap ? [`"cheap" stands for ${cheap}.`] : []),
+  ];
+}
 
 /** An openai-compatible API has no known cheap model, so `cheap` falls back to OPENAI_COMPATIBLE_MODEL. */
 function compatibleModel(model, env) {

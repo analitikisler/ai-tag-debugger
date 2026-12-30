@@ -33,6 +33,7 @@ export const EXTENSION_ROOTS = [
   "src/csv.js",
   "src/tcf.js",
   "src/explain.js",
+  "src/models.js",
 ];
 
 const IMPORT = /(?:^|\n)\s*(?:import|export)\s[^;]*?\sfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']/g;

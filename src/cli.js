@@ -125,7 +125,7 @@ async function main(args = process.argv.slice(2)) {
   }
   if (command === "mcp" && !values.help) {
     const { startMcp } = await import("./mcp.js");
-    await startMcp({ http: values.http, port: values.port ? Number(values.port) : undefined, host: values.host, token: values.token ?? (process.env.AITD_MCP_TOKEN || undefined), reportsDir: values.reports, publicUrl: values["public-url"], allowPrivateNetwork: values["allow-private-network"], allowLive: values["allow-live"], allowPlan: values["allow-plan"], dataDir: values["data-dir"] });
+    await startMcp({ ai: { name: values.provider, model: values.model, baseUrl: values["base-url"] }, http: values.http, port: values.port ? Number(values.port) : undefined, host: values.host, token: values.token ?? (process.env.AITD_MCP_TOKEN || undefined), reportsDir: values.reports, publicUrl: values["public-url"], allowPrivateNetwork: values["allow-private-network"], allowLive: values["allow-live"], allowPlan: values["allow-plan"], dataDir: values["data-dir"] });
     return;
   }
   if (command === "login" && !values.help) {
@@ -189,6 +189,12 @@ async function main(args = process.argv.slice(2)) {
     const custom = plan.events.filter((e) => e.custom).length;
     const rel = path.relative(process.cwd(), dir);
     console.log(`✓ Saved plan ${id}: ${plan.events.length} events (${custom} custom) and ${plan.user_properties.length} user properties in ${rel.startsWith("..") ? dir : rel}`);
+    return;
+  }
+  if (command === "models" && !values.help) {
+    const { listModels, modelLines } = await import("./providers.js");
+    for (const line of modelLines(await listModels({ name: values.provider, model: values.model, baseUrl: values["base-url"] }))) console.log(line);
+    console.log("Use one with --model <id>, or \"model\" in the config.");
     return;
   }
   if (command === "history" && !values.help) {

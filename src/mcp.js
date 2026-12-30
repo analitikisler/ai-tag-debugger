@@ -28,7 +28,7 @@ import { scriptCell, scriptCspSource } from "./report.js";
 import { mdText } from "./report-shared.js";
 import { DEFAULT_DATA_DIR, resolvePlan } from "./workspace.js";
 import { checkTopic, discoverPlan, TOPICS } from "./discover.js";
-import { createProvider } from "./providers.js";
+import { createProvider, listModels, modelLines, PROVIDERS as AI_PROVIDERS } from "./providers.js";
 import { savePlan } from "./plan.js";
 import { changesLines, sinceLastRun } from "./changes.js";
 import { decodeGcd, DEFAULT_PROVIDERS, googleConsent, isCollectionEndpoint, parseTrackingRequest, PROVIDERS as TRACKING_PROVIDERS } from "./parsers.js";
@@ -469,6 +469,22 @@ async function loadAgainst(ref, site, opts) {
   return { found, plan };
 }
 
+const AI_INPUTS = {
+  ai_provider: z.enum(Object.keys(AI_PROVIDERS)).optional().describe("The AI provider to use, when several are set up on this computer. Default: the one list_models shows without a provider."),
+  model: z
+    .string()
+    .max(200)
+    // It ends up in a request's path for some providers.
+    .regex(/^(?!.*\.\.)[\w@][\w@.:/-]*$/, "must be a model ID from list_models")
+    .optional()
+    .describe('The model to use: an ID from list_models, or "cheap" for the provider\'s small one. Leave it out unless the user asks for a model.'),
+};
+
+/** The AI a call asks for, over the server's own choice, whose model and address mean nothing to another provider. */
+function aiChoice({ ai_provider: name, model }, usual = {}) {
+  return { ...(name && name !== usual.name ? { name } : usual), ...(model ? { model } : {}) };
+}
+
 /**
  * @param {{ allowFiles: boolean, blockPrivate?: boolean, reportsDir: string, reportsUrl?: string, dataDir?: string }} opts
  *   allowFiles: local (stdio) servers may read config and plan files; HTTP servers may not.
@@ -476,11 +492,14 @@ async function loadAgainst(ref, site, opts) {
  *     false: it never does (--allow-private-network). Left out (a local server): it does when the site is public.
  *   dataDir: where saved plans live (default ./aitd), used by `against`.
  *   reportsUrl: where an HTTP server serves finished reports, if it knows its public URL.
+ *   ai: { name, model, baseUrl } of the AI make_plan and run_audit use unless a call names another (aitd mcp --provider, --model).
  *   provider: an AI provider for make_plan (default: the one configured on this computer; tests pass a fake).
  *   allowPlan: offer make_plan on a server that may not read files (the HTTP one); a local server always does.
  *   written: the reports written so far, by folder name, when several servers share one list (the HTTP server's).
  */
 export function buildServer(opts) {
+  // Which model to spend the owner's AI key on is the owner's choice, so only a local server lets a call make it.
+  const aiInputs = opts.allowFiles ? AI_INPUTS : {};
   // Drafting a plan spends the AI key of whoever runs the server, so a server others reach offers it only when asked to.
   const plans = Boolean(opts.allowFiles || opts.allowPlan);
   const server = new McpServer({ name: "ai-tag-debugger", version: VERSION }, { instructions: instructions({ plans }) });
@@ -884,6 +903,25 @@ export function buildServer(opts) {
     },
   );
 
+  if (opts.allowFiles) server.registerTool(
+    "list_models",
+    {
+      title: "List the AI models",
+      description:
+        "Lists the AI models the provider key on this computer can use right now, newest first, as the provider itself lists them. They are for make_plan and run_audit with scripted false, which take one as model. An audit you drive with start_audit uses no key: you are its model. Sends only the key to the provider.",
+      inputSchema: { ai_provider: AI_INPUTS.ai_provider },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      try {
+        return text([...modelLines(await listModels(aiChoice(args, opts.ai))), "Pass one as model to make_plan, or to run_audit."].join("\n"));
+      } catch (err) {
+        if (err.code === "NO_API_KEY") return fail("No AI provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY) is set on the computer running this server, so there are no models to list. An audit with start_audit needs none.");
+        return fail(`Could not list the models: ${err.message}`);
+      }
+    },
+  );
+
   if (plans) server.registerTool(
     "make_plan",
     {
@@ -893,9 +931,10 @@ export function buildServer(opts) {
       inputSchema: {
         site: z.string().describe("The site to plan, e.g. https://www.example.com/"),
         topic: z.enum(Object.keys(TOPICS)).optional().describe(`Limit the plan to one kind of event: ${Object.keys(TOPICS).join(", ")}. Default: the whole plan.`),
+        ...aiInputs,
       },
     },
-    async ({ site, topic }) => {
+    async ({ site, topic, ...ai }) => {
       let url;
       try {
         url = new URL(site);
@@ -911,7 +950,7 @@ export function buildServer(opts) {
       return holding(1, async () => {
         try {
           checkTopic(topic);
-          const provider = opts.provider ?? (await createProvider());
+          const provider = opts.provider ?? (await createProvider(aiChoice(ai, opts.ai)));
           const { plan } = await discoverPlan({ site: url.href, topic, provider, blockPrivate: opts.blockPrivate });
           const { id, dir } = await savePlan(plan, { dataDir: opts.dataDir ?? DEFAULT_DATA_DIR, site: url.href });
           const custom = plan.events.filter((e) => e.custom).length;
@@ -929,7 +968,7 @@ export function buildServer(opts) {
         } catch (err) {
           // The CLI wording (--no-ai) means nothing to a chat app, so say it in this tool's terms.
           if (err.code === "NO_API_KEY") return fail("No AI provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY) is set on the computer running this server, so it can't draft a plan. Set one and restart the server, or write the plan yourself from what an audit shows and pass it to finish_audit as measurement_plan.");
-          return fail(`Could not draft the plan: ${err.message}`);
+          return fail(`Could not draft the plan: ${err.message}${err.status === 404 && opts.allowFiles ? " Call list_models for the models this key can use." : ""}`);
         }
       });
     },
@@ -967,7 +1006,8 @@ export function buildServer(opts) {
         inputSchema: {
           config: z.string().describe("Path to the config file, e.g. ai-tag-debugger.config.json"),
           against: z.string().optional().describe(`${AGAINST_DOC} The site comes from the config.`),
-          scripted: z.boolean().optional().describe("Replay fixed steps instead of browsing with an AI model. Default true."),
+          scripted: z.boolean().optional().describe("Replay fixed steps instead of browsing with an AI model. Default true, or false when model or ai_provider is given."),
+          ...aiInputs,
           language: z.enum(Object.keys(LANGUAGES)).optional(),
           branding: z.boolean().optional().describe("Set false to leave the Analitik İşler logo and credit line out of the report."),
           concurrency: z.number().int().min(1).max(MAX_CONCURRENCY).optional().describe("How many journeys to run at once, each in its own browser. Default 1."),
@@ -978,7 +1018,7 @@ export function buildServer(opts) {
           baseline: z.string().optional().describe('Path to a baseline file of accepted findings, written by the CLI with --update-baseline. Default: the config\'s "baseline". Accepted findings are listed but not counted.'),
         },
       },
-      async ({ config: configFile, against, scripted, language, branding, concurrency, providers, baseline: baselineFile }) => {
+      async ({ config: configFile, against, scripted, language, branding, concurrency, providers, baseline: baselineFile, ...ai }) => {
         const loaded = await loadConfig(configFile);
         if (opts.blockPrivate === false) loaded.config = { ...loaded.config, allow_private_network: true };
         let baseline = null;
@@ -1003,10 +1043,12 @@ export function buildServer(opts) {
             return fail(`Could not read the plan: ${err.message}`);
           }
         }
-        const replay = scripted !== false;
+        const replay = scripted ?? !(ai.model || ai.ai_provider);
+        // A config that names its AI is closer to this run than the server's own choice.
+        const chosen = aiChoice(ai, loaded.config.provider || loaded.config.model ? {} : opts.ai);
         let result;
         try {
-          result = await runAudit({ ...loaded, scripted: replay, ai: !replay, lang: language, branding, concurrency, providers, against: againstPlan, baseline, dataDir: opts.dataDir, outDir: path.join(opts.reportsDir, new Date().toISOString().replace(/[:.]/g, "-")) });
+          result = await runAudit({ ...loaded, scripted: replay, ai: !replay, provider: chosen.name, model: chosen.model, baseUrl: chosen.baseUrl, lang: language, branding, concurrency, providers, against: againstPlan, baseline, dataDir: opts.dataDir, outDir: path.join(opts.reportsDir, new Date().toISOString().replace(/[:.]/g, "-")) });
         } catch (err) {
           // The CLI wording (--scripted --no-ai) means nothing to a chat app, so say it in this tool's terms.
           if (err.code !== "NO_API_KEY") throw err;
@@ -1046,7 +1088,7 @@ export function buildServer(opts) {
  */
 export const reportKey = (secret) => createHmac("sha256", secret).update("ai-tag-debugger report links").digest("base64url").slice(0, 32);
 
-export async function startMcp({ http = false, port = 8787, host = "127.0.0.1", token, reportsDir, publicUrl, allowPrivateNetwork = false, allowLive = false, allowPlan = false, dataDir } = {}) {
+export async function startMcp({ http = false, port = 8787, host = "127.0.0.1", token, reportsDir, publicUrl, allowPrivateNetwork = false, allowLive = false, allowPlan = false, dataDir, ai } = {}) {
   const dir = path.resolve(reportsDir ?? path.join(homedir(), "ai-tag-debugger-reports"));
   const shutdown = async () => {
     await Promise.all([...audits.keys()].map(closeAudit));
@@ -1057,7 +1099,7 @@ export async function startMcp({ http = false, port = 8787, host = "127.0.0.1", 
 
   if (!http) {
     // On your own computer live runs are yours to start; a server others reach needs --allow-live.
-    const server = buildServer({ allowFiles: true, reportsDir: dir, allowLive: true, dataDir, ...(allowPrivateNetwork ? { blockPrivate: false } : {}) });
+    const server = buildServer({ allowFiles: true, reportsDir: dir, allowLive: true, dataDir, ai, ...(allowPrivateNetwork ? { blockPrivate: false } : {}) });
     await server.connect(new StdioServerTransport());
     // The app that started the server closes stdin when it goes; without this an open audit's browser keeps the process alive.
     process.stdin.on("end", shutdown);
@@ -1164,7 +1206,7 @@ export async function startMcp({ http = false, port = 8787, host = "127.0.0.1", 
       return;
     }
     // Stateless: a new server and transport per request. Open audits live in the module, keyed by audit_id.
-    const server = buildServer({ allowFiles: false, blockPrivate: !allowPrivateNetwork, reportsDir: dir, reportsUrl, allowLive, allowPlan, written, dataDir });
+    const server = buildServer({ allowFiles: false, blockPrivate: !allowPrivateNetwork, reportsDir: dir, reportsUrl, allowLive, allowPlan, written, dataDir, ai });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       transport.close();
