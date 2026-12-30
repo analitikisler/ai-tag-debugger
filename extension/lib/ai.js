@@ -1,6 +1,6 @@
 // "Explain with AI": the model asked with the person's own API key. The key goes to that service's address and nowhere
 // else. The CLI uses the official SDKs (src/providers.js); an extension without a build step cannot load those, so the
-// three requests are written out here, with the same models by default.
+// requests are written out here, with the same models by default.
 import { explainRequest, explanationsFrom } from "../core/explain.js";
 import { groupFindings } from "../core/checks.js";
 import { SEVERITIES } from "../core/report-shared.js";
@@ -13,6 +13,8 @@ export const AI_SERVICES = {
   gemini: { label: "Gemini", maker: "Google", host: "generativelanguage.googleapis.com", model: "gemini-pro-latest", keys: "https://aistudio.google.com/apikey" },
 };
 
+const list = (v) => (Array.isArray(v) ? v : []);
+
 /** How long an answer may take before the request is given up. */
 const TIMEOUT_MS = 300_000;
 
@@ -21,7 +23,8 @@ export class AiError extends Error {
   constructor(kind, detail = "") {
     super(detail || kind);
     this.kind = kind;
-    this.detail = String(detail).replace(/\s+/g, " ").trim().slice(0, 200);
+    const said = String(detail).replace(/\s+/g, " ").trim();
+    this.detail = said.length > 200 ? `${said.slice(0, 200).replace(/\s\S*$/, "")}…` : said;
   }
 }
 
@@ -122,28 +125,80 @@ const REQUESTS = {
  * @param {{ system: string, texts: string[], schema: object }} request
  */
 export async function askModel({ service, key, model, signal, fetch: send = (...args) => fetch(...args) }, request) {
-  const { host, model: usual } = AI_SERVICES[service];
-  const { url, headers, body, read } = REQUESTS[service]({ ...request, key, model: model || usual });
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  let text;
-  try {
-    const response = await send(`https://${host}${url}`, {
-      method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
-      // No cookies of a signed-in account go along, and an answer that points elsewhere does not get the key.
-      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (!response.ok) throw refused(response.status, await response.json().catch(() => null));
-    text = await read(response);
-  } catch (err) {
-    if (err instanceof AiError || signal?.aborted) throw err;
-    throw new AiError(timeout.aborted ? "slow" : err instanceof SyntaxError ? "incomplete" : "network", err.message);
-  }
+  const { url, headers, body, read } = REQUESTS[service]({ ...request, key, model: model || AI_SERVICES[service].model });
+  const text = await call(service, url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, read, { send, signal, ms: TIMEOUT_MS });
   try {
     return JSON.parse(text);
   } catch {
     throw new AiError("incomplete");
   }
+}
+
+/** One call to a service's own address, with every way it can fail as an AiError. */
+async function call(service, url, init, read, { send, signal, ms }) {
+  const timeout = AbortSignal.timeout(ms);
+  try {
+    const response = await send(`https://${AI_SERVICES[service].host}${url}`, {
+      ...init,
+      // No cookies of a signed-in account go along, and an answer that points elsewhere does not get the key.
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    if (!response.ok) throw refused(response.status, await response.json().catch(() => null));
+    return await read(response);
+  } catch (err) {
+    if (err instanceof AiError || signal?.aborted) throw err;
+    throw new AiError(timeout.aborted ? "slow" : err instanceof SyntaxError ? "incomplete" : "network", err.message);
+  }
+}
+
+// ---------- the models to choose from ----------
+
+// The services list everything a key can reach, and only Anthropic says what a model can do. So the ones known not to
+// answer this request are left out by name, and a name nobody has heard of yet stays in.
+const NOT_GEMINI = /image|banana|tts|transcribe|lyria|robotics|computer-use|embedding|live|audio|omni|antigravity|deep-research|customtools|^aqa/;
+const NOT_OPENAI = /^(gpt-3|gpt-4($|-)|o1-(mini|preview)|text-|davinci|babbage|dall-e|sora|whisper|tts)|audio|realtime|image|transcribe|tts|search|instruct|codex|embedding|moderation|deep-research|computer-use|-pro($|-)|chat-latest|^chatgpt/;
+const DATED = /-\d{4}-\d{2}-\d{2}$/;
+/** "gemini-3.8-flash" → 3.8. Google gives no release date, so the newest is the highest number. */
+const versionOf = (id) => Number(/-(\d+(?:\.\d+)?)(?=-|$)/.exec(id)?.[1] ?? 0);
+/** Aliases that follow the newest release first, then Gemini by number, then the rest (Gemma). */
+const geminiRank = (id) => (id.endsWith("-latest") ? 2 : id.startsWith("gemini") ? 1 : 0);
+
+const LISTS = {
+  anthropic: (key) => ({
+    url: "/v1/models?limit=1000",
+    headers: { "x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" },
+    // A model that cannot write as much as the request allows for refuses it.
+    pick: (reply) => list(reply.data).filter((x) => x.capabilities?.structured_outputs?.supported !== false && (x.max_tokens ?? Infinity) >= 64000)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map((x) => ({ id: x.id, label: x.display_name || x.id })),
+  }),
+  openai: (key) => ({
+    url: "/v1/models",
+    headers: { authorization: `Bearer ${key}` },
+    pick(reply) {
+      const all = list(reply.data).filter((x) => !NOT_OPENAI.test(x.id));
+      const ids = new Set(all.map((x) => x.id));
+      // A dated copy of a model that is listed without its date would only be the same name twice.
+      return all.filter((x) => !(DATED.test(x.id) && ids.has(x.id.replace(DATED, "")))).sort((a, b) => b.created - a.created).map((x) => ({ id: x.id, label: x.id }));
+    },
+  }),
+  gemini: (key) => ({
+    url: "/v1beta/models?pageSize=1000",
+    headers: { "x-goog-api-key": key },
+    pick: (reply) => list(reply.models).filter((x) => list(x.supportedGenerationMethods).includes("generateContent")).map((x) => ({ id: x.name.replace(/^models\//, ""), label: x.displayName }))
+      .filter((x) => !NOT_GEMINI.test(x.id))
+      .sort((a, b) => geminiRank(b.id) - geminiRank(a.id) || versionOf(b.id) - versionOf(a.id) || a.id.localeCompare(b.id)).map((x) => ({ id: x.id, label: x.label || x.id })),
+  }),
+};
+
+/**
+ * The models this key can use right now, newest first, as the service lists them: [{ id, label }]. Asked each time, so
+ * a model released after this version of the extension is there too. Only the key is sent.
+ * @param {{ service: keyof typeof AI_SERVICES, key: string, fetch?: typeof fetch }} settings
+ */
+export async function listModels({ service, key, fetch: send = (...args) => fetch(...args) }) {
+  const { url, headers, pick } = LISTS[service](key);
+  return call(service, url, { method: "GET", headers }, async (response) => pick(await response.json()), { send, ms: 20_000 });
 }
 
 // ---------- the recording's findings ----------
@@ -152,7 +207,6 @@ export async function askModel({ service, key, model, signal, fetch: send = (...
 // the plan can hold an address or a phone number too.
 const EMAIL = /[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/g;
 const PHONE = /\+\d[\d ().-]{7,}\d/g; // with its country code: without one it looks like any other number
-const list = (v) => (Array.isArray(v) ? v : []);
 const line = (v, max = 1000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 /**

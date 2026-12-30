@@ -249,7 +249,12 @@ try {
   // Explain with AI, against a stand-in for the service: nothing goes out before a key is saved and the button pressed,
   // the request holds no email address, and a failure and then the answer are shown.
   const asked = [];
+  const lists = [];
   await panel.route("https://api.anthropic.com/**", (route) => {
+    if (route.request().url().includes("/v1/models")) {
+      lists.push(route.request());
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ data: [{ id: "claude-next", display_name: "Claude Next", created_at: "2027-01-01T00:00:00Z", max_tokens: 128000 }] }) });
+    }
     asked.push({ headers: route.request().headers(), body: route.request().postDataJSON() });
     if (asked.length === 1) return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { type: "authentication_error", message: "invalid x-api-key" } }) });
     const data = JSON.parse(/<captured_data>\n([\s\S]*)\n<\/captured_data>/.exec(asked.at(-1).body.messages[0].content[0].text)[1]);
@@ -267,12 +272,20 @@ try {
   await panel.fill("#aiKey", "sk-ant-e2e");
   await panel.click("#aiSave");
   await panel.waitForSelector("#ai >> text=api.anthropic.com");
-  assert.equal(asked.length, 0, "nothing is sent by saving a key");
+  assert.equal(asked.length + lists.length, 0, "nothing is sent by saving a key");
+  // The model comes from the service's own list, which the settings fetch once a key is saved.
+  await panel.click("#aiSettings");
+  await panel.waitForSelector('#aiModel option[value="claude-next"]', { state: "attached" });
+  assert.deepEqual([lists.length, lists[0].method(), lists[0].postData(), lists[0].headers()["x-api-key"]], [1, "GET", null, "sk-ant-e2e"], "only the key goes out for the list");
+  await panel.selectOption("#aiModel", "claude-next");
+  await panel.click("#aiSave");
+  await panel.waitForSelector("#ai >> text=claude-next");
   await panel.click("#aiExplain");
   await panel.waitForSelector("#ai >> text=Claude refused the API key");
   await panel.click("#aiExplain");
   await panel.waitForSelector("#ai >> text=Cart numbers are doubled.");
   assert.equal(asked[1].headers["x-api-key"], "sk-ant-e2e");
+  assert.equal(asked[1].body.model, "claude-next", "the chosen model is the one asked");
   assert.ok(!JSON.stringify(asked[1].body).includes("jane@mail.example"), "no email address in the request");
   assert.ok(await panel.locator(".find .ailines").count() > 0, "explanations sit in their findings");
   assert.ok(!(await panel.innerText("#app")).includes("sk-ant-e2e"));

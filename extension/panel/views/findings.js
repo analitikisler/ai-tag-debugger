@@ -116,7 +116,7 @@ function aiCard(a) {
   const error = asking?.error ? el("div", { class: "note danger", role: "alert" }, icon("warn"), el("span", { text: t.errors[asking.error.kind](AI_SERVICES[asking.error.service].label, asking.error.detail) })) : null;
   const elsewhere = Boolean(state.explain?.stop); // one question at a time: another recording's is still open
   const ask = (label) => button(label, () => actions.explain(), { cls: "btn", ico: "ai", id: "aiExplain", disabled: elsewhere });
-  const notice = service ? el("p", { class: "small" }, t.sends(service.label, service.host), " ", button(t.settings, settings, { cls: "linkbtn", id: "aiSettings" })) : el("p", { class: "small", text: t.offer });
+  const notice = service ? el("p", { class: "small" }, t.sends(service.label, service.host), " ", button(`${t.settings} (${state.ai.model || service.model})`, settings, { cls: "linkbtn", id: "aiSettings" })) : el("p", { class: "small", text: t.offer });
   if (!x) return el("section", { class: "ai", id: "ai" }, ask(t.explain), error, notice);
   const also = x.summary.also_check;
   return el("section", { class: "ai", id: "ai" },

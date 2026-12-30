@@ -129,6 +129,8 @@ export function serverSheet() {
 }
 
 /** Connect an AI service with the person's own key: what it is for, what would be sent, and where the key is kept. */
+const OTHER = "other…"; // no model has this ID
+
 export function aiSheet() {
   const t = m().ai;
   const close = () => { state.layer = null; render(); };
@@ -137,27 +139,63 @@ export function aiSheet() {
   const status = el("p", { class: "small", role: "alert", style: { minHeight: "16px", marginTop: "8px" } });
   const field = (id, label, control) => el("label", { for: id, style: { display: "block", marginTop: "10px" } }, el("span", { class: "small", text: label }), el("div", { class: "input", style: { marginTop: "4px" } }, control));
   const key = el("input", { id: "aiKey", class: "bare", type: "password", autocomplete: "off", spellcheck: "false" });
-  const model = el("input", { id: "aiModel", class: "bare", autocomplete: "off", spellcheck: "false", value: state.ai?.model ?? "" });
+  const model = el("select", { id: "aiModel", class: "bare", onchange: () => { other.hidden = model.value !== OTHER; if (!other.hidden) otherId.focus(); } });
+  const otherId = el("input", { id: "aiModelId", class: "bare", autocomplete: "off", spellcheck: "false" });
+  const other = field("aiModelId", t.otherId, otherId);
+  other.hidden = true;
+  const reload = button(t.load, () => loadModels(), { cls: "linkbtn", id: "aiLoad" });
+  const listed = el("span", { class: "small", role: "status", id: "aiListed" });
+  /** Default, the service's list, and Other for an ID it does not show. The chosen one stays, listed or not. */
+  const options = (models, chosen) => {
+    const known = !chosen || chosen === OTHER || models.some((x) => x.id === chosen);
+    model.replaceChildren(...[{ id: "", label: t.usual(AI_SERVICES[service].model) }, ...(known ? [] : [{ id: chosen, label: chosen }]), ...models, { id: OTHER, label: t.other }]
+      .map((x) => el("option", { value: x.id, selected: x.id === chosen }, x.label === x.id || !x.id || x.id === OTHER ? x.label : `${x.label} (${x.id})`)));
+    model.value = chosen;
+    other.hidden = chosen !== OTHER;
+  };
+  let asked = 0;
+  const loadModels = async () => {
+    const mine = ++asked;
+    const name = AI_SERVICES[service].label;
+    status.textContent = "";
+    listed.textContent = t.loading;
+    try {
+      const models = await actions.aiModels({ service, key: key.value });
+      if (mine !== asked) return; // another service was picked meanwhile
+      listed.textContent = models ? t.listed(models.length, name) : "";
+      if (models) { options(models, model.value); reload.textContent = t.reload; } else { status.textContent = t.keyMissing; key.focus(); }
+    } catch (err) {
+      if (mine !== asked) return;
+      listed.textContent = "";
+      status.textContent = t.errors[err.kind ?? "other"](name, err.detail);
+    }
+  };
   const link = el("a", { target: "_blank", rel: "noreferrer", class: "small", style: { color: "var(--accent)" } });
   const sent = el("p", { class: "small", id: "aiSent", style: { marginTop: "10px" } });
   const fill = () => {
     const s = AI_SERVICES[service];
     key.placeholder = saved() ? t.keySaved : "";
-    model.placeholder = s.model;
+    asked++;
+    options([], saved() ? state.ai.model : "");
+    otherId.value = "";
+    reload.textContent = t.load;
+    listed.textContent = t.loadHint(s.label);
     link.href = s.keys;
     link.textContent = t.getKey(s.label);
     sent.textContent = t.sends(s.label, s.host);
   };
-  const pick = el("select", { id: "aiService", class: "bare", onchange: () => { service = pick.value; key.value = ""; model.value = saved() ? state.ai.model : ""; status.textContent = ""; fill(); } },
+  const pick = el("select", { id: "aiService", class: "bare", onchange: () => { service = pick.value; key.value = ""; status.textContent = ""; fill(); } },
     Object.entries(AI_SERVICES).map(([id, s]) => el("option", { value: id, selected: id === service }, s.label === s.maker ? s.label : `${s.label} (${s.maker})`)));
   fill();
+  // A saved key is this service's own, so the list is fetched at once; a key being typed waits for the button.
+  if (state.ai) loadModels();
   const sheet = trap(el("form", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "aiTitle", onsubmit: async (e) => {
     e.preventDefault();
-    if (await actions.aiSave({ service, key: key.value, model: model.value })) close(); else { status.textContent = t.keyMissing; key.focus(); }
+    if (await actions.aiSave({ service, key: key.value, model: model.value === OTHER ? otherId.value : model.value })) close(); else { status.textContent = t.keyMissing; key.focus(); }
   } },
     el("h2", { class: "h2", id: "aiTitle", text: t.title }),
     el("p", { class: "p", style: { fontSize: "var(--fs-s)" }, text: t.body }),
-    field("aiService", t.service, pick), field("aiKey", t.key, key), link, field("aiModel", t.model, model),
+    field("aiService", t.service, pick), field("aiKey", t.key, key), link, field("aiModel", t.model, model), el("p", { class: "small", style: { marginTop: "4px" } }, reload, " ", listed), other,
     sent, el("p", { class: "small", style: { marginTop: "6px" }, text: t.kept }), status,
     el("div", { class: "acts" },
       state.ai ? button(t.remove, async () => { await actions.aiRemove(); close(); }, { cls: "btn", id: "aiRemove" }) : null,

@@ -12,7 +12,7 @@ import { buildModel, OFFERED } from "./model.js";
 import { containerScriptsInPage, platformsInPage } from "./detect.js";
 import { renderCsv } from "../core/csv.js";
 import { harJson, readHar } from "../lib/har.js";
-import { AI_SERVICES, AiError, askModel, explainRecording, explainedOpts } from "../lib/ai.js";
+import { AI_SERVICES, AiError, askModel, listModels, explainRecording, explainedOpts } from "../lib/ai.js";
 import { state, m, setRender, actions, load, save } from "./state.js";
 import { $, el, icon, button, clock, hostOf, isWeb, send, download, when, favicon, announceNew, closeTip, toast, coachMark } from "./ui.js";
 import { onboardingView, SITES } from "./views/onboarding.js";
@@ -552,6 +552,12 @@ Object.assign(actions, {
     if (state.explain?.error) state.explain = null;
     render();
     return true;
+  },
+  /** The service's own list of models, with the key typed in or, without one, the saved one. Null when there is no key. */
+  async aiModels({ service, key }) {
+    const { ai } = await load("ai");
+    const use = key.trim() || (ai?.service === service ? ai.key : "");
+    return use ? listModels({ service, key: use }) : null;
   },
   async aiRemove() {
     state.explain?.stop?.();

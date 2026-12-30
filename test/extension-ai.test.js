@@ -5,7 +5,7 @@ import { messages } from "../src/i18n.js";
 import { copyCore } from "../scripts/extension.js";
 
 await copyCore(); // extension/lib imports the shared modules from extension/core/
-const { AI_SERVICES, AiError, askModel, explainRecording, explanationFor, explainedOpts } = await import("../extension/lib/ai.js");
+const { AI_SERVICES, AiError, askModel, listModels, explainRecording, explanationFor, explainedOpts } = await import("../extension/lib/ai.js");
 const { analyze, captureJson, reportHtml } = await import("../extension/lib/analyze.js");
 const { buildRun } = await import("../extension/lib/run.js");
 
@@ -54,6 +54,29 @@ test("a model of the person's own replaces the default", async () => {
   assert.equal(sent.body.fallbacks, undefined, "only the usual model is known to take a fallback");
 });
 
+test("the models to choose from are the service's own current ones that can answer, newest first", async () => {
+  const listed = async (service, reply) => {
+    let sent;
+    const models = await listModels({ service, key: KEY, fetch: async (url, init) => { sent = { url, ...init }; return json(200, reply); } });
+    assert.equal(new URL(sent.url).host, AI_SERVICES[service].host);
+    assert.ok(!sent.url.includes(KEY) && JSON.stringify(sent.headers).includes(KEY), "the key goes in a header");
+    assert.deepEqual([sent.method, sent.body, sent.credentials, sent.redirect], ["GET", undefined, "omit", "error"]);
+    return models;
+  };
+  const can = (supported) => ({ structured_outputs: { supported } });
+  assert.deepEqual(await listed("anthropic", { data: [
+    { id: "claude-old", display_name: "Claude Old", created_at: "2025-01-01T00:00:00Z", max_tokens: 64000, capabilities: null },
+    { id: "claude-new", display_name: "Claude New", created_at: "2027-01-01T00:00:00Z", max_tokens: 128000, capabilities: can(true) },
+    { id: "claude-plain", display_name: "Claude Plain", created_at: "2027-01-01T00:00:00Z", max_tokens: 128000, capabilities: can(false) },
+    { id: "claude-short", display_name: "Claude Short", created_at: "2027-01-01T00:00:00Z", max_tokens: 32000, capabilities: can(true) },
+  ] }), [{ id: "claude-new", label: "Claude New" }, { id: "claude-old", label: "Claude Old" }]);
+  const openai = ["gpt-4", "gpt-4-turbo", "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-audio-preview", "gpt-5.5-pro", "gpt-5-codex", "o3", "text-embedding-3-small", "whisper-1", "gpt-6.1-sol", "gpt-9-new", "gpt-7-2027-01-01"];
+  assert.deepEqual((await listed("openai", { data: openai.map((id, created) => ({ id, created })) })).map((x) => x.id), ["gpt-7-2027-01-01", "gpt-9-new", "gpt-6.1-sol", "o3", "gpt-4o"]);
+  const gemini = ["gemma-4-31b-it", "gemini-pro-latest", "gemini-3.8-flash", "gemini-3.8-flash-tts", "gemini-3.1-flash-image", "gemini-4-neon", "gemini-omni-1.2-flash", "lyria-4", "gemini-10-new"];
+  assert.deepEqual((await listed("gemini", { models: [...gemini.map((id) => ({ name: `models/${id}`, displayName: id.toUpperCase(), supportedGenerationMethods: ["generateContent"] })), { name: "models/gemini-4-live", supportedGenerationMethods: ["bidiGenerateContent"] }, { name: "models/no-methods" }] })).map((x) => x.id), ["gemini-pro-latest", "gemini-10-new", "gemini-4-neon", "gemini-3.8-flash", "gemma-4-31b-it"]);
+  await assert.rejects(listModels({ service: "openai", key: KEY, fetch: async () => json(401, { error: { message: "no" } }) }), { kind: "key" });
+});
+
 test("a refused, cut short or unreachable request says which it was, and every kind has a sentence", async () => {
   const error = (message, more = {}) => ({ error: { message, ...more } });
   const kinds = [
@@ -82,6 +105,11 @@ test("a refused, cut short or unreachable request says which it was, and every k
     assert.equal(e.kind, kind, `${service}: ${e.message}`);
     for (const lang of ["en", "tr"]) assert.ok(messages(lang).extension.ai.errors[kind]("X", e.detail), kind);
   }
+});
+
+test("a long message from the service is cut between words", () => {
+  assert.equal(new AiError("model", "word ".repeat(60)).detail, `${"word ".repeat(40).trim()}…`);
+  assert.equal(new AiError("model", " short\n one ").detail, "short one");
 });
 
 test("Stop ends the request, and is not reported as a failure", async () => {
